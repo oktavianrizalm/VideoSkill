@@ -1718,42 +1718,53 @@ const server = http.createServer(async (req, res) => {
         if (!cli) {
           return sendJson(res, 404, { error: "HyperFrames CLI tidak ditemukan." });
         }
-        if (globalThis.__hfPreviewProc && globalThis.__hfPreviewSlug !== slug) {
+        const ping3002 = () => new Promise((resolve) => {
+          const reqPing = http.get("http://127.0.0.1:3002/", (rPing) => { rPing.resume(); resolve(true); });
+          reqPing.on("error", () => resolve(false));
+          reqPing.setTimeout(400, () => { reqPing.destroy(); resolve(false); });
+        });
+
+        if (globalThis.__hfPreviewSlug === slug && globalThis.__hfPreviewProc && !globalThis.__hfPreviewProc.killed) {
+          if (await ping3002()) {
+            return sendJson(res, 200, { ok: true, url: `http://localhost:3002/#project/${slug}` });
+          }
+        }
+
+        if (globalThis.__hfPreviewProc) {
           try { globalThis.__hfPreviewProc.kill(); } catch {}
           globalThis.__hfPreviewProc = null;
         }
-        if (!globalThis.__hfPreviewProc || globalThis.__hfPreviewProc.killed) {
-          globalThis.__hfPreviewSlug = slug;
-          let errLog = "";
-          const child = spawn(
-            process.execPath,
-            [cli, "preview", "--foreground", "--force-new", "--no-open", "--port", "3002"],
-            { cwd: hfDir, stdio: ["ignore", "pipe", "pipe"], detached: false }
-          );
-          child.stderr.on("data", (d) => { errLog += d.toString(); });
-          child.on("exit", () => {
-            if (globalThis.__hfPreviewProc === child) globalThis.__hfPreviewProc = null;
+        try {
+          await new Promise((resKill) => {
+            const k = spawn(process.execPath, [cli, "preview", "--kill-all"], { cwd: hfDir, stdio: "ignore" });
+            k.on("exit", resKill);
+            setTimeout(resKill, 3000);
           });
-          globalThis.__hfPreviewProc = child;
+        } catch {}
 
-          // Tunggu sampai port 3002 benar-benar siap (maks 12 detik)
-          let ready = false;
-          for (let i = 0; i < 24; i++) {
-            await new Promise((r) => setTimeout(r, 500));
-            if (child.exitCode !== null) break;
-            ready = await new Promise((resolve) => {
-              const reqPing = http.get("http://127.0.0.1:3002/", (rPing) => {
-                rPing.resume();
-                resolve(true);
-              });
-              reqPing.on("error", () => resolve(false));
-              reqPing.setTimeout(400, () => { reqPing.destroy(); resolve(false); });
-            });
-            if (ready) break;
-          }
-          if (!ready) {
-            return sendJson(res, 500, { error: "Preview gagal start di port 3002. " + errLog.slice(-300) });
-          }
+        globalThis.__hfPreviewSlug = slug;
+        let errLog = "";
+        const child = spawn(
+          process.execPath,
+          [cli, "preview", "--foreground", "--force-new", "--no-open", "--port", "3002"],
+          { cwd: hfDir, stdio: ["ignore", "pipe", "pipe"], detached: false }
+        );
+        child.stderr.on("data", (d) => { errLog += d.toString(); });
+        child.on("exit", () => {
+          if (globalThis.__hfPreviewProc === child) globalThis.__hfPreviewProc = null;
+        });
+        globalThis.__hfPreviewProc = child;
+
+        // Tunggu sampai port 3002 benar-benar siap (maks 15 detik)
+        let ready = false;
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          if (child.exitCode !== null) break;
+          ready = await ping3002();
+          if (ready) break;
+        }
+        if (!ready) {
+          return sendJson(res, 500, { error: "Preview gagal start di port 3002. " + errLog.slice(-300) });
         }
         return sendJson(res, 200, { ok: true, url: `http://localhost:3002/#project/${slug}` });
       }

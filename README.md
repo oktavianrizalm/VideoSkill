@@ -41,9 +41,8 @@ Butuh `winget` (bawaan Windows 11; di Windows 10 pasang *App Installer* dari Mic
 ```powershell
 git clone https://github.com/oktavianrizalm/VideoSkill.git
 cd VideoSkill
-powershell -ExecutionPolicy Bypass -File setup.ps1          # pasang Python venv, torch, RVM, faster-whisper (~2 GB)
-npx hyperframes skills update                               # pasang skill HyperFrames & aset SFX gratis
-powershell -ExecutionPolicy Bypass -File setup.ps1 -Check   # pastikan semua status [ok]
+powershell -ExecutionPolicy Bypass -File setup.ps1          # pasang semua (Python venv, torch, RVM, faster-whisper, HyperFrames, ~2 GB)
+powershell -ExecutionPolicy Bypass -File setup.ps1 -Check   # (opsional) pastikan semua status [ok]
 ```
 
 ### macOS (Apple Silicon)
@@ -51,9 +50,8 @@ powershell -ExecutionPolicy Bypass -File setup.ps1 -Check   # pastikan semua sta
 ```bash
 git clone https://github.com/oktavianrizalm/VideoSkill.git
 cd VideoSkill
-./setup.sh                      # pasang Python venv, torch, RVM, mlx-whisper (~2 GB)
-npx hyperframes skills update   # pasang skill HyperFrames & aset SFX gratis
-./setup.sh --check              # pastikan semua status ✓
+./setup.sh                      # pasang semua (Python venv, torch, RVM, mlx-whisper, HyperFrames, ~2 GB)
+./setup.sh --check              # (opsional) pastikan semua status ✓
 ```
 
 Catatan perbedaan platform:
@@ -178,7 +176,27 @@ Jika lebih nyaman tanpa browser:
 
 ---
 
-## 4. Memperbarui Repo
+## 4. Tools & Teknologi yang Digunakan (Otomatis Terpasang)
+
+Semua tools di bawah ini **otomatis terpasang** saat menjalankan `setup.ps1` (Windows) atau `./setup.sh` (Mac):
+
+| Kategori | Tool / Library | Fungsi |
+| --- | --- | --- |
+| **Tools Sistem** | **FFmpeg & FFprobe** | Pemrosesan audio/video, konversi VP9 alpha (`person.webm`), pemotongan musik, dan normalisasi loudness `-14 LUFS` |
+| | **Node.js (LTS)** | Menjalankan Dashboard Lokal (`scripts/dashboard.mjs`), generator scene, dan **HyperFrames CLI** |
+| | **Python** (`3.12` Win / `3.14` Mac) | Menjalankan virtualenv lokal `.venv/` untuk engine AI transkrip & hapus latar |
+| | **Git** | Clone repo & mengunduh repository **RobustVideoMatting** |
+| **Hapus Latar (Lokal)** | **PyTorch (`torch`, `torchvision`)** | Framework deep learning (otomatis memakai GPU NVIDIA CUDA di Windows atau Apple MPS di Mac; fallback ke CPU) |
+| | **RobustVideoMatting (RVM)** | Model penghapus latar video (`rvm_resnet50.pth` & `rvm_mobilenetv3.pth`) tanpa green screen |
+| **Transkrip (Lokal)** | **faster-whisper** (Win) / **mlx-whisper** (Mac) | Transkrip audio per kata (*word-level timestamps*) menggunakan model Whisper secara lokal |
+| | **OpenCV, PyAV, PIMS, NumPy** | Pembacaan & pemrosesan frame video |
+| **Komposisi & Render** | **HyperFrames (`npx hyperframes skills update`)** | Engine animasi HTML/CSS/GSAP ke video MP4 + paket aset SFX gratis (`whoosh`, `pop`, `riser`, dll.) |
+| **Orkestrasi Lokal** | **VideoSkill Dashboard (`scripts/dashboard.mjs`)** | Control Panel localhost (`http://localhost:3456`) 0 API key, tanpa dependensi npm tambahan |
+| | **Skill `/studio-reel`** | Ditautkan otomatis (*junction*/*symlink*) ke Claude Code (`~/.claude/skills/`) dan Antigravity (`~/.gemini/`) |
+
+---
+
+## 5. Memperbarui Repo
 
 Jika ada pembaruan skill, template, atau dashboard di repo ini:
 

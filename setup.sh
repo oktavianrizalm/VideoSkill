@@ -78,11 +78,20 @@ link "$HOME/.claude/skills"
 if [[ $CHECK == 0 ]]; then printf '%s\n' "$ROOT" > "$HOME/.studio-editor-path"; fi
 if [[ -d "$HOME/.gemini" ]]; then link "$HOME/.gemini/config/skills"; link "$HOME/.gemini/antigravity/skills"; fi
 
-# 6. Skill HyperFrames (dipasang oleh pengguna sendiri)
+# 6. Skill HyperFrames (otomatis dipasang jika belum ada)
 echo "5) Skill HyperFrames"
-if [[ -f "$HOME/.claude/skills/hyperframes/scripts/plugin-cli.mjs" ]]; then ok "hyperframes"; else
-  todo "Belum ada. Jalankan sendiri:  npx hyperframes skills update"
+HF_CLI="$HOME/.claude/skills/hyperframes/scripts/plugin-cli.mjs"
+if [[ -f "$HF_CLI" ]]; then ok "hyperframes"; else
+  todo "hyperframes belum ada"
+  if [[ $CHECK == 0 ]]; then
+    if need npx; then
+      npx -y hyperframes skills update
+      if [[ -f "$HF_CLI" ]]; then ok "hyperframes terpasang"; else todo "Belum terdeteksi. Jalankan manual:  npx -y hyperframes skills update"; fi
+    else
+      todo "npx belum terbaca di sesi ini. Buka terminal baru lalu jalankan:  npx -y hyperframes skills update"
+    fi
+  fi
 fi
 
 echo
-if [[ $CHECK == 1 ]]; then echo "Selesai cek (tidak ada yang dipasang)."; else echo "Selesai. Buka Claude Code di folder ini lalu ketik /studio-reel."; fi
+if [[ $CHECK == 1 ]]; then echo "Selesai cek (tidak ada yang dipasang)."; else echo "Selesai! Jalankan 'node scripts/dashboard.mjs' atau ketik /studio-reel di Antigravity / Claude Code."; fi

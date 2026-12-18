@@ -123,11 +123,23 @@ if (Test-Path (Join-Path $HOME ".gemini")) {
 }
 if (-not $Check) { [IO.File]::WriteAllText((Join-Path $HOME ".studio-editor-path"), $Root) }  # UTF-8 tanpa BOM
 
-# 6. Skill HyperFrames (dipasang oleh pengguna sendiri)
+# 6. Skill HyperFrames (otomatis dipasang jika belum ada)
 Write-Host "5) Skill HyperFrames"
-if (Test-Path (Join-Path $HOME ".claude\skills\hyperframes\scripts\plugin-cli.mjs")) { Ok "hyperframes" }
-else { Todo "Belum ada. Jalankan sendiri:  npx hyperframes skills update" }
+$hfCli = Join-Path $HOME ".claude\skills\hyperframes\scripts\plugin-cli.mjs"
+if (Test-Path $hfCli) { Ok "hyperframes" } else {
+  Todo "hyperframes belum ada"
+  if (-not $Check) {
+    RefreshPath
+    if (Has "npx") {
+      & npx -y hyperframes skills update
+      if (Test-Path $hfCli) { Ok "hyperframes terpasang" }
+      else { Todo "Belum terdeteksi. Jalankan manual:  npx -y hyperframes skills update" }
+    } else {
+      Todo "npx belum terbaca di sesi ini. Tutup lalu buka PowerShell lagi, lalu jalankan:  npx -y hyperframes skills update"
+    }
+  }
+}
 
 Write-Host ""
 if ($Check) { Write-Host "Selesai cek (tidak ada yang dipasang)." }
-else { Write-Host "Selesai. Buka Claude Code di folder ini lalu ketik /studio-reel." }
+else { Write-Host "Selesai! Jalankan 'node scripts/dashboard.mjs' atau ketik /studio-reel di Antigravity / Claude Code." }

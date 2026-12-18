@@ -15,7 +15,7 @@ if (!slug) {
   process.exit(1);
 }
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+const ROOT = path.resolve(path.dirname(decodeURIComponent(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const projDir = path.join(ROOT, "projects", slug);
 const beatsPath = path.join(projDir, "beats.json");
 const transcriptPath = path.join(ROOT, "work", `${slug}.json`);
@@ -26,11 +26,12 @@ if (!fs.existsSync(beatsPath)) {
   process.exit(1);
 }
 
-const spec = JSON.parse(fs.readFileSync(beatsPath, "utf8"));
-const prep = fs.existsSync(prepPath) ? JSON.parse(fs.readFileSync(prepPath, "utf8")) : {};
+const readJson = (p) => JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+const spec = readJson(beatsPath);
+const prep = fs.existsSync(prepPath) ? readJson(prepPath) : {};
 const words = [];
 if (fs.existsSync(transcriptPath)) {
-  const tr = JSON.parse(fs.readFileSync(transcriptPath, "utf8"));
+  const tr = readJson(transcriptPath);
   for (const seg of tr.segments || []) {
     for (const w of seg.words || []) {
       words.push({
@@ -79,7 +80,7 @@ const compDir = path.join(projDir, "compositions");
 fs.mkdirSync(compDir, { recursive: true });
 
 const sfxClips = [];
-const whooshFiles = ["assets/sfx/whoosh-short.mp3", "assets/sfx/whoosh.mp3", "assets/sfx/whoosh-cinematic.mp3"];
+const whooshFiles = ["assets/sfx/whoosh-short.mp3", "assets/sfx/whoosh.mp3"];
 let sfxIdx = 0;
 const addSfx = (src, start, dur, vol, track = 4) => {
   sfxIdx += 1;
@@ -110,7 +111,7 @@ beats.forEach((b, idx) => {
   const backAt = r2(Math.max(0.05, backAtAbs - start));
   const isSlam = Boolean(b.slam);
   const backSize = b.backSize || (backWord.length > 9 ? 185 : backWord.length > 6 ? 215 : 245);
-  const backTop = b.photo ? 715 : 685;
+  const backTop = b.backTop ?? (prep.bgMode === "keep-lower" ? 930 : (b.photo ? 715 : 685));
 
   let backHtml = "";
   if (isSlam) {

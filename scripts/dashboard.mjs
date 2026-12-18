@@ -656,6 +656,18 @@ const HTML = /* html */ `<!DOCTYPE html>
     gap: 10px;
     align-items: end;
   }
+  .basic-grid-top {
+    display: grid;
+    grid-template-columns: 1.5fr 0.9fr 0.8fr;
+    gap: 10px;
+    align-items: end;
+  }
+  .basic-grid-bottom {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr auto;
+    gap: 10px;
+    align-items: end;
+  }
   .pref-field {
     display: flex;
     flex-direction: column;
@@ -674,7 +686,7 @@ const HTML = /* html */ `<!DOCTYPE html>
     color: var(--ink);
   }
   @media (max-width: 900px) {
-    .pref-grid { grid-template-columns: 1fr; }
+    .pref-grid, .basic-grid-top, .basic-grid-bottom { grid-template-columns: 1fr; }
   }
   textarea {
     width: 100%;
@@ -991,6 +1003,7 @@ function renderMain() {
   const promptText = \`Buatkan video dari bahan/\${proj.slug} pakai /studio-reel\`;
   const matteImgUrl = proj.status.hasMatteCheck ? \`/api/projects/\${proj.slug}/matte-check?t=\${Date.now()}\` : "";
   const parsedPref = parseBriefPrefs(state.briefText);
+  const parsedBasic = parseBriefBasic(state.briefText);
   const needsAlpha = parsedPref.bgMode !== "keep-original";
   const isStep2Ready = !isRunning && proj.status.hasTranscript && (!needsAlpha || proj.status.hasAlpha);
 
@@ -1000,7 +1013,10 @@ function renderMain() {
         <h2 style="margin:0;letter-spacing:-0.02em;">Proyek: \${proj.slug}</h2>
         <div class="muted">Folder lokal: <code>bahan/\${proj.slug}/</code></div>
       </div>
-      <button class="ghost" onclick="loadAll(true)">Muat Ulang Status</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="ghost" onclick="loadAll(true)">Muat Ulang Status</button>
+        <button class="danger" \${isRunning ? 'disabled' : ''} onclick="deleteProject('\${proj.slug}')">Hapus Proyek</button>
+      </div>
     </div>
 
     <section class="card">
@@ -1009,6 +1025,46 @@ function renderMain() {
         <span class="muted">Drag & drop file ke kotak di bawah</span>
       </div>
       <div class="drop-grid">\${dropzonesHtml}</div>
+
+      <div class="pref-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <strong style="font-size:13px;">Informasi Dasar Video</strong>
+          <span class="muted" style="font-size:12px;">Otomatis tersimpan ke bagian Informasi Dasar, Gaya, &amp; CTA di brief.md</span>
+        </div>
+        <div class="basic-grid-top">
+          <label class="pref-field">
+            Nama / Topik Video
+            <input id="basicTopic" type="text" value="\${escHtml(parsedBasic.topic)}" placeholder="Contoh: Promo PMB ITPLN Gelombang 2" />
+          </label>
+          <label class="pref-field">
+            Rasio Video
+            <select id="basicRatio">
+              <option value="9:16" \${parsedBasic.ratio === '9:16' ? 'selected' : ''}>9:16 (Reels / TikTok / Shorts)</option>
+              <option value="16:9" \${parsedBasic.ratio === '16:9' ? 'selected' : ''}>16:9 (YouTube Landscape)</option>
+              <option value="1:1" \${parsedBasic.ratio === '1:1' ? 'selected' : ''}>1:1 (Feed Square)</option>
+            </select>
+          </label>
+          <label class="pref-field">
+            Bahasa Transkrip
+            <select id="basicLang">
+              <option value="id" \${parsedBasic.lang === 'id' ? 'selected' : ''}>Indonesia (id)</option>
+              <option value="en" \${parsedBasic.lang === 'en' ? 'selected' : ''}>Inggris (en)</option>
+              <option value="auto" \${parsedBasic.lang === 'auto' ? 'selected' : ''}>Otomatis (auto)</option>
+            </select>
+          </label>
+        </div>
+        <div class="basic-grid-bottom">
+          <label class="pref-field">
+            Catatan Gaya / Mood (opsional)
+            <input id="basicMood" type="text" value="\${escHtml(parsedBasic.mood)}" placeholder="Contoh: cepat & energik / profesional & tenang" />
+          </label>
+          <label class="pref-field">
+            CTA Penutup — 1,5 detik terakhir (opsional)
+            <input id="basicCta" type="text" value="\${escHtml(parsedBasic.cta)}" placeholder="Contoh: Daftar sekarang di link bio!" />
+          </label>
+          <button type="button" class="accent" onclick="applyBasicToBrief('\${proj.slug}')">Terapkan</button>
+        </div>
+      </div>
 
       <div class="pref-box">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
@@ -1052,9 +1108,9 @@ function renderMain() {
       <div class="controls-row">
         <label class="muted">Bahasa:
           <select id="optLang">
-            <option value="id" selected>Indonesia (id)</option>
-            <option value="en">Inggris (en)</option>
-            <option value="auto">Otomatis (auto)</option>
+            <option value="id" \${parsedBasic.lang === 'id' ? 'selected' : ''}>Indonesia (id)</option>
+            <option value="en" \${parsedBasic.lang === 'en' ? 'selected' : ''}>Inggris (en)</option>
+            <option value="auto" \${parsedBasic.lang === 'auto' ? 'selected' : ''}>Otomatis (auto)</option>
           </select>
         </label>
         <label class="muted">Model Hapus BG:
@@ -1105,7 +1161,7 @@ function renderMain() {
         <span id="promptText">\${promptText}</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
-          \${proj.status.hasHfProject ? \`<button class="ghost" onclick="openHfPreview('\${proj.slug}')">▶ Buka Preview Studio</button>\` : ''}
+          \${proj.status.hasHfProject ? \`<button class="ghost" style="background:#262932;color:#ffffff;border-color:#525866;" onclick="openHfPreview('\${proj.slug}')">▶ Buka Preview Studio</button>\` : ''}
         </div>
       </div>
       \${!isStep2Ready ? \`<div class="muted" style="margin-top:8px;color:var(--warn);">\${isRunning ? 'Menunggu proses di Langkah 2 selesai...' : 'Selesaikan proses di Langkah 2 (Transkrip &amp; Hapus BG) dulu sebelum menyalin prompt.'}</div>\` : ''}
@@ -1222,6 +1278,18 @@ window.deleteFile = async (slug, slot, filename) => {
   await loadAll(true);
 };
 
+window.deleteProject = async (slug) => {
+  if (!confirm(\`Hapus permanen proyek "\${slug}" (bahan/, work/, dan projects/)?\`)) return;
+  try {
+    await api(\`/api/projects/\${slug}\`, { method: "DELETE" });
+    state.selectedSlug = null;
+    toast("Proyek dihapus: " + slug);
+    await loadAll(true);
+  } catch (err) {
+    toast("Gagal menghapus: " + err.message);
+  }
+};
+
 window.addRefLink = async (e, slug) => {
   e.preventDefault();
   const inp = document.getElementById("refLinkInput");
@@ -1253,6 +1321,72 @@ window.deleteRefLink = async (slug, url) => {
   } catch (err) {
     toast("Gagal: " + err.message);
   }
+};
+
+function cleanBriefVal(raw) {
+  const s = String(raw || "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (!s || /^\\((contoh|mis\\.|taruh|tempel)/i.test(s) || s === "-") return "";
+  return s;
+}
+
+function parseBriefBasic(text) {
+  const s = String(text || "");
+  const mTopic = s.match(/Nama \\/ Topik Video:\\*\\*[ \\t]*(.*)/i);
+  const mRatio = s.match(/Rasio Video:\\*\\*[ \\t]*\`?([0-9]+:[0-9]+)\`?/i);
+  const mLang = s.match(/Bahasa Transkrip:\\*\\*[ \\t]*\`?([a-zA-Z]+)\`?/i);
+  const mMood = s.match(/Catatan Gaya \\/ Mood:\\*\\*[ \\t]*(.*)/i);
+  const mCta = s.match(/CTA Penutup[^:]*:\\*\\*[ \\t]*(.*)/i);
+
+  const ratio = mRatio && ["9:16", "16:9", "1:1"].includes(mRatio[1]) ? mRatio[1] : "9:16";
+  const langRaw = mLang ? mLang[1].toLowerCase() : "id";
+  const lang = ["id", "en", "auto"].includes(langRaw) ? langRaw : "id";
+  return {
+    topic: cleanBriefVal(mTopic ? mTopic[1] : ""),
+    ratio,
+    lang,
+    mood: cleanBriefVal(mMood ? mMood[1] : ""),
+    cta: cleanBriefVal(mCta ? mCta[1] : ""),
+  };
+}
+
+window.applyBasicToBrief = async (slug) => {
+  const topic = document.getElementById("basicTopic").value.trim();
+  const ratio = document.getElementById("basicRatio").value;
+  const lang = document.getElementById("basicLang").value;
+  const mood = document.getElementById("basicMood").value.trim();
+  const cta = document.getElementById("basicCta").value.trim();
+
+  const optLang = document.getElementById("optLang");
+  if (optLang) optLang.value = lang;
+
+  const ed = document.getElementById("briefEditor");
+  let txt = ed.value || "# Brief Video\\n";
+
+  const topicLine = "- **Nama / Topik Video:** " + (topic || "(contoh: Promo PMB ITPLN Gelombang 2)");
+  const ratioLine = "- **Rasio Video:** \`" + ratio + "\`";
+  const langLine = "- **Bahasa Transkrip:** \`" + lang + "\`";
+  const moodLine = "- **Catatan Gaya / Mood:** " + (mood || "(contoh: cepat & energik / profesional & tenang)");
+  const ctaLine = "- **CTA Penutup (1,5 detik terakhir):** " + (cta || "(mis. \\"Daftar sekarang di link bio!\\" / \\"Follow untuk tips lainnya\\")");
+
+  const upsert = (pattern, line, sectionHeading) => {
+    if (pattern.test(txt)) {
+      txt = txt.replace(pattern, line);
+    } else if (sectionHeading && txt.includes(sectionHeading)) {
+      txt = txt.replace(sectionHeading, sectionHeading + "\\n" + line);
+    } else {
+      txt = txt.trimEnd() + (sectionHeading ? "\\n\\n" + sectionHeading + "\\n" : "\\n") + line + "\\n";
+    }
+  };
+
+  upsert(/^- \\*\\*Nama \\/ Topik Video:\\*\\*.*$/m, topicLine, "## 1. Informasi Dasar");
+  upsert(/^- \\*\\*Rasio Video:\\*\\*.*$/m, ratioLine, "## 1. Informasi Dasar");
+  upsert(/^- \\*\\*Bahasa Transkrip:\\*\\*.*$/m, langLine, "## 1. Informasi Dasar");
+  upsert(/^- \\*\\*Catatan Gaya \\/ Mood:\\*\\*.*$/m, moodLine, "## 2. Referensi Gaya");
+  upsert(/^- \\*\\*CTA Penutup[^:]*:\\*\\*.*$/m, ctaLine, "## 4. Teks Wajib & Call to Action (CTA)");
+
+  ed.value = txt;
+  await saveBrief(slug);
+  toast("Informasi dasar diterapkan & disimpan ke brief.md");
 };
 
 function parseBriefPrefs(text) {
@@ -1442,6 +1576,29 @@ const server = http.createServer(async (req, res) => {
       const projDir = path.join(BAHAN_DIR, slug);
       if (!(await exists(projDir))) return sendJson(res, 404, { error: "Proyek tidak ditemukan" });
 
+      // Delete entire project: DELETE /api/projects/:slug
+      if (req.method === "DELETE" && rest === "") {
+        if (currentJob && currentJob.status === "running" && currentJob.slug === slug) {
+          return sendJson(res, 409, { error: "Hentikan proses prep yang sedang berjalan terlebih dahulu." });
+        }
+        if (globalThis.__hfPreviewProc && globalThis.__hfPreviewSlug === slug) {
+          try { globalThis.__hfPreviewProc.kill(); } catch {}
+          globalThis.__hfPreviewProc = null;
+          globalThis.__hfPreviewSlug = null;
+        }
+        await fsp.rm(projDir, { recursive: true, force: true });
+        const hfDir = path.join(PROJECTS_DIR, slug);
+        if (await exists(hfDir)) await fsp.rm(hfDir, { recursive: true, force: true });
+        if (await exists(WORK_DIR)) {
+          for (const f of await fsp.readdir(WORK_DIR)) {
+            if (f === `${slug}.json` || f.startsWith(`${slug}_`)) {
+              await fsp.rm(path.join(WORK_DIR, f), { force: true });
+            }
+          }
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
       // Upload raw binary stream: POST /api/projects/:slug/upload/:slot
       const upMatch = rest.match(/^upload\/([a-z]+)$/);
       if (req.method === "POST" && upMatch) {
@@ -1567,12 +1724,36 @@ const server = http.createServer(async (req, res) => {
         }
         if (!globalThis.__hfPreviewProc || globalThis.__hfPreviewProc.killed) {
           globalThis.__hfPreviewSlug = slug;
-          globalThis.__hfPreviewProc = spawn(
+          let errLog = "";
+          const child = spawn(
             process.execPath,
-            [cli, "preview", "--foreground", "--no-open", "--port", "3002"],
-            { cwd: hfDir, stdio: "ignore", detached: false }
+            [cli, "preview", "--foreground", "--force-new", "--no-open", "--port", "3002"],
+            { cwd: hfDir, stdio: ["ignore", "pipe", "pipe"], detached: false }
           );
-          await new Promise((r) => setTimeout(r, 1500));
+          child.stderr.on("data", (d) => { errLog += d.toString(); });
+          child.on("exit", () => {
+            if (globalThis.__hfPreviewProc === child) globalThis.__hfPreviewProc = null;
+          });
+          globalThis.__hfPreviewProc = child;
+
+          // Tunggu sampai port 3002 benar-benar siap (maks 12 detik)
+          let ready = false;
+          for (let i = 0; i < 24; i++) {
+            await new Promise((r) => setTimeout(r, 500));
+            if (child.exitCode !== null) break;
+            ready = await new Promise((resolve) => {
+              const reqPing = http.get("http://127.0.0.1:3002/", (rPing) => {
+                rPing.resume();
+                resolve(true);
+              });
+              reqPing.on("error", () => resolve(false));
+              reqPing.setTimeout(400, () => { reqPing.destroy(); resolve(false); });
+            });
+            if (ready) break;
+          }
+          if (!ready) {
+            return sendJson(res, 500, { error: "Preview gagal start di port 3002. " + errLog.slice(-300) });
+          }
         }
         return sendJson(res, 200, { ok: true, url: `http://localhost:3002/#project/${slug}` });
       }

@@ -31,7 +31,7 @@ def probe_video(path):
 
 
 def detect_subject_crop(alpha_mov, w, h):
-    """Cari pusat horizontal subjek dari alpha channel agar tepat di tengah 9:16."""
+    """Cari pusat horizontal subjek dari bagian atas alpha channel agar sofa/kursi di bawah tidak bikin crop melebar ke 1920px."""
     if w <= h:
         return f"scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:oh-ih:color=0x00000000"
     try:
@@ -39,10 +39,11 @@ def detect_subject_crop(alpha_mov, w, h):
         import numpy as np
         c = av.open(alpha_mov)
         xs_all = []
+        upper_h = int(h * 0.58)
         for idx, frame in enumerate(c.decode(video=0)):
             if idx % 24 == 0:
                 arr = frame.to_ndarray(format="rgba")
-                ys, xs = np.where(arr[:, :, 3] > 20)
+                ys, xs = np.where(arr[:upper_h, :, 3] > 20)
                 if len(xs):
                     xs_all.append((int(xs.min()), int(xs.max())))
             if len(xs_all) >= 5:
@@ -51,7 +52,9 @@ def detect_subject_crop(alpha_mov, w, h):
             min_x = min(a for a, _ in xs_all)
             max_x = max(b for _, b in xs_all)
             cx = (min_x + max_x) // 2
-            crop_w = max(int(h * 0.70), (max_x - min_x) + 180)
+            person_w = max_x - min_x
+            # Jaga crop_w di kisaran 72%-86% dari tinggi frame (mis. 780-920px untuk 1080p)
+            crop_w = max(int(h * 0.72), min(int(h * 0.86), person_w + 300))
             crop_w = min(w, crop_w + (crop_w % 2))
             x0 = max(0, min(w - crop_w, cx - crop_w // 2))
             scaled_h = int(round(h * 1080 / crop_w))
@@ -63,10 +66,13 @@ def detect_subject_crop(alpha_mov, w, h):
             return f"crop={crop_w}:{h}:{x0}:0,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
     except Exception as e:
         print(f"Warn: gagal deteksi crop otomatis ({e}), pakai center crop", file=sys.stderr)
-    crop_w = int(h * 9 / 16)
+    crop_w = int(h * 0.75)
     crop_w -= crop_w % 2
     x0 = (w - crop_w) // 2
-    return f"crop={crop_w}:{h}:{x0}:0,scale=1080:1920"
+    scaled_h = int(round(h * 1080 / crop_w))
+    scaled_h += scaled_h % 2
+    pad_y = max(0, 1920 - scaled_h)
+    return f"crop={crop_w}:{h}:{x0}:0,scale=1080:{scaled_h},pad=1080:1920:0:{pad_y}:color=0x00000000"
 
 
 def optimize_photos(photos_dir):

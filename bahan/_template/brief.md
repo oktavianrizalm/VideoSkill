@@ -6,6 +6,7 @@ Isi bagian di bawah ini seperlunya sebelum meminta AI mengedit video.
 - **Nama / Topik Video:** (contoh: Promo PMB ITPLN Gelombang 2)
 - **Rasio Video:** `9:16` (Instagram Reels / TikTok / Shorts) <!-- ganti ke 16:9 jika untuk YouTube landscape -->
 - **Bahasa Transkrip:** `id` <!-- id = Indonesia, en = Inggris, auto = deteksi otomatis -->
+- **Batas Durasi Maksimal (detik):** `asli` <!-- pilihan: asli (tanpa batas) atau angka detik maksimal, mis. 15, 30, 45, 60 -->
 
 ## 2. Referensi Gaya
 - **Link Instagram / Reels Referensi:** (tempel URL jika ada, atau taruh file `.mp4` di folder `referensi/`)

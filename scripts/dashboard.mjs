@@ -362,6 +362,110 @@ function startPrepJob({ slug, mode, language, model, whisperModel, bgMode, keepB
   return serializeJob(job);
 }
 
+function startRenderJob(slug) {
+  if (currentJob && currentJob.status === "running") {
+    throw new Error("Masih ada proses lain yang berjalan. Tunggu selesai atau klik Stop.");
+  }
+  const isWin = process.platform === "win32";
+  const outName = `${slug}_v1`;
+  let cmd, args, cwd = ROOT;
+
+  if (isWin) {
+    cmd = "powershell";
+    args = [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      path.join(ROOT, "scripts", "render.ps1"),
+      "-Project",
+      slug,
+      "-Name",
+      outName,
+    ];
+  } else {
+    const home = process.env.HOME || "";
+    const cli = [
+      path.join(home, ".claude", "skills", "hyperframes", "scripts", "plugin-cli.mjs"),
+      path.join(home, ".gemini", "config", "skills", "hyperframes", "scripts", "plugin-cli.mjs"),
+    ].find((p) => fs.existsSync(p));
+    if (!cli) throw new Error("HyperFrames CLI tidak ditemukan.");
+    cmd = process.execPath;
+    args = [cli, "render", "--fps", "30", "--output", path.join(OUTPUT_DIR, `${outName}.mp4`)];
+    cwd = path.join(PROJECTS_DIR, slug);
+  }
+
+  const job = {
+    id: Date.now().toString(36),
+    slug,
+    mode: "render",
+    status: "running",
+    startedAt: new Date().toISOString(),
+    endedAt: null,
+    exitCode: null,
+    logs: [`$ ${cmd} ${args.join(" ")}\n`],
+    proc: null,
+  };
+
+  const child = spawn(cmd, args, { cwd, windowsHide: true });
+  job.proc = child;
+  const pushLog = (chunk) => {
+    const text = chunk.toString("utf8");
+    job.logs.push(text);
+    if (job.logs.length > 400) job.logs.splice(0, job.logs.length - 400);
+  };
+  child.stdout.on("data", pushLog);
+  child.stderr.on("data", pushLog);
+  child.on("close", (code) => {
+    job.exitCode = code;
+    job.status = code === 0 ? "done" : "error";
+    job.endedAt = new Date().toISOString();
+    job.proc = null;
+  });
+  child.on("error", (err) => {
+    job.logs.push(`\nERROR: ${err.message}\n`);
+    job.status = "error";
+    job.endedAt = new Date().toISOString();
+    job.proc = null;
+  });
+
+  currentJob = job;
+  return serializeJob(job);
+}
+
+async function listEditableHfFiles(slug) {
+  const hfDir = path.join(PROJECTS_DIR, slug);
+  if (!(await exists(hfDir))) return [];
+  const files = [];
+  for (const base of ["beats.json", "SPEC.md", "index.html"]) {
+    if (await exists(path.join(hfDir, base))) files.push(base);
+  }
+  const compDir = path.join(hfDir, "compositions");
+  if (await exists(compDir)) {
+    const entries = await fsp.readdir(compDir, { withFileTypes: true });
+    for (const e of entries) {
+      if (e.isFile() && /\.(html|css|js)$/i.test(e.name)) {
+        files.push(`compositions/${e.name}`);
+      }
+    }
+  }
+  return files;
+}
+
+function safeHfFilePath(slug, relName) {
+  const hfDir = path.resolve(PROJECTS_DIR, slug);
+  const cleanRel = String(relName || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!cleanRel || !/\.(json|md|html|css|js)$/i.test(cleanRel)) {
+    throw new Error("Tipe file tidak diizinkan untuk diedit.");
+  }
+  const target = path.resolve(hfDir, cleanRel);
+  const rel = path.relative(hfDir, target);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error("Path file tidak valid.");
+  }
+  return target;
+}
+
 function serializeJob(job) {
   if (!job) return null;
   return {
@@ -658,13 +762,13 @@ const HTML = /* html */ `<!DOCTYPE html>
   }
   .basic-grid-top {
     display: grid;
-    grid-template-columns: 1.5fr 0.9fr 0.8fr;
+    grid-template-columns: 1.4fr 0.85fr 0.75fr 1fr;
     gap: 10px;
     align-items: end;
   }
   .basic-grid-bottom {
     display: grid;
-    grid-template-columns: 1fr 1.3fr auto;
+    grid-template-columns: 1fr 1.3fr;
     gap: 10px;
     align-items: end;
   }
@@ -687,6 +791,41 @@ const HTML = /* html */ `<!DOCTYPE html>
   }
   @media (max-width: 900px) {
     .pref-grid, .basic-grid-top, .basic-grid-bottom { grid-template-columns: 1fr; }
+  }
+  .editor-panel {
+    margin-top: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tab-btn {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .tab-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .beat-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
+  .beat-row {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: grid;
+    grid-template-columns: 0.7fr 1.2fr 1.2fr 0.6fr 0.6fr 0.9fr auto;
+    gap: 8px;
+    align-items: end;
+  }
+  @media (max-width: 980px) {
+    .beat-row { grid-template-columns: 1fr 1fr; }
   }
   textarea {
     width: 100%;
@@ -843,6 +982,13 @@ const state = {
   selectedOutput: null,
   briefText: "",
   transcriptText: "",
+  briefAppliedBySlug: {},
+  briefSavedBySlug: {},
+  editorData: null,
+  editorTab: "beats",
+  editorFile: "",
+  editorFileText: "",
+  editorOpen: false,
   job: null,
   pollTimer: null,
 };
@@ -1005,7 +1151,10 @@ function renderMain() {
   const parsedPref = parseBriefPrefs(state.briefText);
   const parsedBasic = parseBriefBasic(state.briefText);
   const needsAlpha = parsedPref.bgMode !== "keep-original";
+  const isBriefApplied = !!state.briefAppliedBySlug[proj.slug];
+  const isBriefSaved = !!state.briefSavedBySlug[proj.slug];
   const isStep2Ready = !isRunning && proj.status.hasTranscript && (!needsAlpha || proj.status.hasAlpha);
+  const canRunPrep = !isRunning && proj.status.hasVideo && isBriefSaved;
 
   main.innerHTML = \`
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
@@ -1034,11 +1183,11 @@ function renderMain() {
         <div class="basic-grid-top">
           <label class="pref-field">
             Nama / Topik Video
-            <input id="basicTopic" type="text" value="\${escHtml(parsedBasic.topic)}" placeholder="Contoh: Promo PMB ITPLN Gelombang 2" />
+            <input id="basicTopic" type="text" value="\${escHtml(parsedBasic.topic)}" oninput="markBriefDirty('\${proj.slug}')" placeholder="Contoh: Promo PMB ITPLN Gelombang 2" />
           </label>
           <label class="pref-field">
             Rasio Video
-            <select id="basicRatio">
+            <select id="basicRatio" onchange="markBriefDirty('\${proj.slug}')">
               <option value="9:16" \${parsedBasic.ratio === '9:16' ? 'selected' : ''}>9:16 (Reels / TikTok / Shorts)</option>
               <option value="16:9" \${parsedBasic.ratio === '16:9' ? 'selected' : ''}>16:9 (YouTube Landscape)</option>
               <option value="1:1" \${parsedBasic.ratio === '1:1' ? 'selected' : ''}>1:1 (Feed Square)</option>
@@ -1046,23 +1195,39 @@ function renderMain() {
           </label>
           <label class="pref-field">
             Bahasa Transkrip
-            <select id="basicLang">
+            <select id="basicLang" onchange="markBriefDirty('\${proj.slug}')">
               <option value="id" \${parsedBasic.lang === 'id' ? 'selected' : ''}>Indonesia (id)</option>
               <option value="en" \${parsedBasic.lang === 'en' ? 'selected' : ''}>Inggris (en)</option>
               <option value="auto" \${parsedBasic.lang === 'auto' ? 'selected' : ''}>Otomatis (auto)</option>
             </select>
           </label>
+          <label class="pref-field">
+            Batas Durasi Maksimal
+            <div style="display:flex;gap:6px;align-items:center;">
+              <select id="basicMaxDurPreset" onchange="onMaxDurChange(); markBriefDirty('\${proj.slug}')" style="flex:1;min-width:0;">
+                <option value="asli" \${parsedBasic.maxDurPreset === 'asli' ? 'selected' : ''}>Asli (tanpa batas)</option>
+                <option value="15" \${parsedBasic.maxDurPreset === '15' ? 'selected' : ''}>Maks 15 detik</option>
+                <option value="30" \${parsedBasic.maxDurPreset === '30' ? 'selected' : ''}>Maks 30 detik</option>
+                <option value="45" \${parsedBasic.maxDurPreset === '45' ? 'selected' : ''}>Maks 45 detik</option>
+                <option value="60" \${parsedBasic.maxDurPreset === '60' ? 'selected' : ''}>Maks 60 detik</option>
+                <option value="custom" \${parsedBasic.maxDurPreset === 'custom' ? 'selected' : ''}>Custom (detik)</option>
+              </select>
+              <input id="basicMaxDurCustom" type="number" min="5" max="600" value="\${parsedBasic.maxDurCustom}"
+                     oninput="markBriefDirty('\${proj.slug}')"
+                     style="width:76px;\${parsedBasic.maxDurPreset === 'custom' ? '' : 'display:none;'}"
+                     placeholder="dtk" title="Durasi maksimal dalam detik" />
+            </div>
+          </label>
         </div>
         <div class="basic-grid-bottom">
           <label class="pref-field">
             Catatan Gaya / Mood (opsional)
-            <input id="basicMood" type="text" value="\${escHtml(parsedBasic.mood)}" placeholder="Contoh: cepat & energik / profesional & tenang" />
+            <input id="basicMood" type="text" value="\${escHtml(parsedBasic.mood)}" oninput="markBriefDirty('\${proj.slug}')" placeholder="Contoh: cepat & energik / profesional & tenang" />
           </label>
           <label class="pref-field">
             CTA Penutup — 1,5 detik terakhir (opsional)
-            <input id="basicCta" type="text" value="\${escHtml(parsedBasic.cta)}" placeholder="Contoh: Daftar sekarang di link bio!" />
+            <input id="basicCta" type="text" value="\${escHtml(parsedBasic.cta)}" oninput="markBriefDirty('\${proj.slug}')" placeholder="Contoh: Daftar sekarang di link bio!" />
           </label>
-          <button type="button" class="accent" onclick="applyBasicToBrief('\${proj.slug}')">Terapkan</button>
         </div>
       </div>
 
@@ -1074,7 +1239,7 @@ function renderMain() {
         <div class="pref-grid">
           <label class="pref-field">
             Mode Latar Belakang
-            <select id="prefBgMode" onchange="onBgModeChange()">
+            <select id="prefBgMode" onchange="onBgModeChange(); markBriefDirty('\${proj.slug}')">
               <option value="remove-all" \${parsedPref.bgMode === 'remove-all' ? 'selected' : ''}>Hapus latar penuh (default — berdiri / setengah badan)</option>
               <option value="keep-lower" \${parsedPref.bgMode === 'keep-lower' ? 'selected' : ''}>Pertahankan kursi/sofa bawah, hapus tembok atas saja</option>
               <option value="keep-original" \${parsedPref.bgMode === 'keep-original' ? 'selected' : ''}>Jangan hapus latar (ruangan &amp; kursi asli utuh)</option>
@@ -1083,19 +1248,19 @@ function renderMain() {
           </label>
           <label class="pref-field" id="prefKeepBelowWrap" style="\${parsedPref.bgMode === 'keep-lower' ? '' : 'opacity:0.45;'}">
             Batas Kursi (%)
-            <input id="prefKeepBelow" type="number" min="20" max="90" value="\${parsedPref.keepBelow}" \${parsedPref.bgMode === 'keep-lower' ? '' : 'disabled'} title="Persentase dari atas frame; di bawah angka ini dipertahankan utuh" />
+            <input id="prefKeepBelow" type="number" min="20" max="90" value="\${parsedPref.keepBelow}" oninput="markBriefDirty('\${proj.slug}')" \${parsedPref.bgMode === 'keep-lower' ? '' : 'disabled'} title="Persentase dari atas frame; di bawah angka ini dipertahankan utuh" />
           </label>
           <label class="pref-field">
             Preferensi Tambahan (opsional)
-            <input id="prefExtraNote" type="text" value="\${escHtml(parsedPref.extraNote)}" placeholder="Mis. jangan hapus sofanya, teks besar di belakang kepala" />
+            <input id="prefExtraNote" type="text" value="\${escHtml(parsedPref.extraNote)}" oninput="markBriefDirty('\${proj.slug}')" placeholder="Mis. jangan hapus sofanya, teks besar di belakang kepala" />
           </label>
-          <button type="button" class="accent" onclick="applyPrefsToBrief('\${proj.slug}')">Terapkan</button>
+          <button type="button" class="accent" onclick="applyAllToBrief('\${proj.slug}')">Terapkan</button>
         </div>
       </div>
 
       <div class="card-head" style="margin-bottom:8px;">
         <strong style="font-size:13.5px;">brief.md</strong>
-        <button class="accent" onclick="saveBrief('\${proj.slug}')">Simpan Brief</button>
+        <button id="btnSaveBrief" class="accent" \${isBriefApplied ? '' : 'disabled'} onclick="saveBrief('\${proj.slug}')">Simpan Brief</button>
       </div>
       <textarea id="briefEditor"></textarea>
     </section>
@@ -1127,12 +1292,12 @@ function renderMain() {
         </label>
       </div>
       <div class="controls-row" style="margin-top:12px;">
-        <button class="accent" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','full')">▶ Jalankan Prep Lengkap</button>
-        <button class="ghost" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','transcribe')">Transkrip Saja</button>
-        <button class="ghost" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','matte')">Hapus BG Saja</button>
+        <button id="btnPrepFull" class="accent" \${canRunPrep ? '' : 'disabled'} onclick="runPrep('\${proj.slug}','full')">▶ Jalankan Prep Lengkap</button>
+        <button id="btnPrepTranscribe" class="ghost" \${canRunPrep ? '' : 'disabled'} onclick="runPrep('\${proj.slug}','transcribe')">Transkrip Saja</button>
+        <button id="btnPrepMatte" class="ghost" \${canRunPrep ? '' : 'disabled'} onclick="runPrep('\${proj.slug}','matte')">Hapus BG Saja</button>
         \${isRunning ? '<button class="danger" onclick="stopJob()">■ Stop Proses</button>' : ''}
       </div>
-      \${!proj.status.hasVideo ? '<div class="muted" style="margin-top:8px;color:var(--warn);">Upload minimal 1 video utama di Langkah 1 dulu.</div>' : ''}
+      <div id="step2GateHint" class="muted" style="margin-top:8px;color:var(--warn);\${!proj.status.hasVideo || !isBriefSaved ? '' : 'display:none;'}">\${!proj.status.hasVideo ? 'Upload minimal 1 video utama di Langkah 1 dulu.' : 'Klik "Terapkan" lalu "Simpan Brief" di Langkah 1 terlebih dahulu.'}</div>
       \${jobLog ? \`<pre class="terminal" id="jobLog"></pre>\` : ''}
 
       <div class="two-col">
@@ -1162,9 +1327,13 @@ function renderMain() {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
           \${proj.status.hasHfProject ? \`<button class="ghost" style="background:#262932;color:#ffffff;border-color:#525866;" onclick="openHfPreview('\${proj.slug}')">▶ Buka Preview Studio</button>\` : ''}
+          \${proj.status.hasHfProject ? \`<button class="ghost" style="background:#262932;color:#B8FF3B;border-color:#525866;" onclick="toggleSceneEditor('\${proj.slug}')">\${state.editorOpen ? 'Tutup Editor Studio' : '✎ Edit Scene & Teks'}</button>\` : ''}
+          \${proj.status.hasHfProject ? \`<button class="ghost" \${isRunning ? 'disabled' : ''} style="background:#262932;color:#ffffff;border-color:#525866;" onclick="runRender('\${proj.slug}')">🎬 Render Final (MP4)</button>\` : ''}
         </div>
       </div>
       \${!isStep2Ready ? \`<div class="muted" style="margin-top:8px;color:var(--warn);">\${isRunning ? 'Menunggu proses di Langkah 2 selesai...' : 'Selesaikan proses di Langkah 2 (Transkrip &amp; Hapus BG) dulu sebelum menyalin prompt.'}</div>\` : ''}
+      \${proj.status.hasHfProject && state.editorOpen ? renderSceneEditorPanel(proj.slug) : ''}
+      \${state.job && state.job.slug === proj.slug && state.job.mode === 'render' && jobLog ? \`<pre class="terminal" id="renderLog" style="margin-top:12px;">\${escHtml(jobLog)}</pre>\` : ''}
     </section>
 
     \${outputCard}
@@ -1218,6 +1387,184 @@ window.openHfPreview = async (slug) => {
     if (res.url) window.open(res.url, "_blank");
   } catch (err) {
     toast("Gagal membuka preview: " + err.message);
+  }
+};
+
+function renderSceneEditorPanel(slug) {
+  const ed = state.editorData;
+  if (!ed) return '<div class="editor-panel"><span class="muted">Memuat file proyek...</span></div>';
+  const hasBeats = !!ed.hasBeats && ed.beats;
+  const activeTab = hasBeats ? state.editorTab : "file";
+
+  let bodyHtml = "";
+  if (activeTab === "beats" && hasBeats) {
+    const b = ed.beats;
+    const beatsArr = Array.isArray(b.beats) ? b.beats : [];
+    const rowsHtml = beatsArr.map((item, idx) => \`
+      <div class="beat-row">
+        <label class="pref-field">Layout/Tipe
+          <input type="text" value="\${escHtml(item.type || item.layout || 'big-word')}" onchange="updateBeatField(\${idx}, 'type', this.value)" />
+        </label>
+        <label class="pref-field">Teks Besar / Judul
+          <input type="text" value="\${escHtml(item.bigWord || item.title || item.text || '')}" oninput="updateBeatField(\${idx}, 'bigWord', this.value)" />
+        </label>
+        <label class="pref-field">Chip / Subteks
+          <input type="text" value="\${escHtml(item.chip || item.subtitle || '')}" oninput="updateBeatField(\${idx}, 'chip', this.value)" />
+        </label>
+        <label class="pref-field">Mulai (dtk/kata)
+          <input type="text" value="\${escHtml(item.start ?? '')}" oninput="updateBeatField(\${idx}, 'start', this.value)" />
+        </label>
+        <label class="pref-field">Selesai
+          <input type="text" value="\${escHtml(item.end ?? '')}" oninput="updateBeatField(\${idx}, 'end', this.value)" />
+        </label>
+        <label class="pref-field">Foto / SFX
+          <input type="text" value="\${escHtml(item.photo || item.sfx || '')}" oninput="updateBeatField(\${idx}, item.photo !== undefined ? 'photo' : 'sfx', this.value)" />
+        </label>
+        <button type="button" class="danger" style="padding:7px 9px;" onclick="removeBeatRow(\${idx})">×</button>
+      </div>
+    \`).join("");
+
+    bodyHtml = \`
+      <div class="controls-row">
+        <label class="pref-field" style="min-width:130px;">Warna Accent
+          <input type="text" value="\${escHtml(b.accent || '#B8FF3B')}" oninput="state.editorData.beats.accent = this.value" />
+        </label>
+        <label class="pref-field" style="min-width:130px;">Warna Latar
+          <input type="text" value="\${escHtml(b.bg || '#F5F5F2')}" oninput="state.editorData.beats.bg = this.value" />
+        </label>
+        <label class="pref-field" style="min-width:110px;">Volume Musik
+          <input type="number" step="0.02" min="0" max="1" value="\${escHtml(b.bgmVolume ?? 0.14)}" oninput="state.editorData.beats.bgmVolume = Number(this.value)" />
+        </label>
+        <div style="margin-left:auto;display:flex;gap:8px;align-items:end;">
+          <button type="button" class="ghost" onclick="addBeatRow()">+ Tambah Beat</button>
+          <button type="button" class="accent" onclick="saveBeatsAndRebuild('\${slug}')">Terapkan &amp; Rebuild Preview</button>
+        </div>
+      </div>
+      <div class="beat-list">\${rowsHtml || '<div class="muted">Belum ada beat.</div>'}</div>
+    \`;
+  } else {
+    const options = (ed.files || []).map(f => \`<option value="\${escHtml(f)}" \${f === state.editorFile ? 'selected' : ''}>\${escHtml(f)}</option>\`).join("");
+    bodyHtml = \`
+      <div class="controls-row" style="justify-content:space-between;">
+        <label class="muted">Pilih File Scene:
+          <select id="hfFileSelect" onchange="loadHfFile('\${slug}', this.value)" style="margin-left:6px;">\${options}</select>
+        </label>
+        <button type="button" class="accent" onclick="saveHfFile('\${slug}')">Simpan File &amp; Update Preview</button>
+      </div>
+      <textarea id="hfFileEditor" style="min-height:280px;">\${escHtml(state.editorFileText)}</textarea>
+    \`;
+  }
+
+  return \`
+    <div class="editor-panel">
+      <div class="tab-bar" style="justify-content:space-between;">
+        <div class="tab-bar">
+          \${hasBeats ? \`<button type="button" class="tab-btn \${activeTab === 'beats' ? 'active' : ''}" onclick="switchEditorTab('\${slug}','beats')">Editor Cepat (beats.json)</button>\` : ''}
+          <button type="button" class="tab-btn \${activeTab === 'file' ? 'active' : ''}" onclick="switchEditorTab('\${slug}','file')">Editor File Scene (HTML / SPEC)</button>
+        </div>
+        <span class="muted" style="font-size:12px;">Perubahan langsung me-refresh Preview Studio di <code>localhost:3002</code> (tanpa kuota AI)</span>
+      </div>
+      \${bodyHtml}
+    </div>
+  \`;
+}
+
+window.toggleSceneEditor = async (slug) => {
+  state.editorOpen = !state.editorOpen;
+  if (state.editorOpen) {
+    try {
+      const data = await api(\`/api/projects/\${slug}/editor\`);
+      state.editorData = data;
+      state.editorTab = data.hasBeats ? "beats" : "file";
+      const defaultFile = data.files.find(f => f === "beats.json") || data.files.find(f => f === "SPEC.md") || data.files[0] || "";
+      if (defaultFile) {
+        state.editorFile = defaultFile;
+        const fRes = await api(\`/api/projects/\${slug}/hf-file?name=\${encodeURIComponent(defaultFile)}\`);
+        state.editorFileText = fRes.content || "";
+      }
+    } catch (err) {
+      toast("Gagal memuat editor: " + err.message);
+      state.editorOpen = false;
+    }
+  }
+  renderMain();
+};
+
+window.switchEditorTab = async (slug, tab) => {
+  state.editorTab = tab;
+  if (tab === "file" && !state.editorFile && state.editorData?.files?.length) {
+    await loadHfFile(slug, state.editorData.files[0]);
+    return;
+  }
+  renderMain();
+};
+
+window.loadHfFile = async (slug, name) => {
+  state.editorFile = name;
+  const fRes = await api(\`/api/projects/\${slug}/hf-file?name=\${encodeURIComponent(name)}\`);
+  state.editorFileText = fRes.content || "";
+  renderMain();
+};
+
+window.saveHfFile = async (slug) => {
+  const content = document.getElementById("hfFileEditor")?.value ?? "";
+  try {
+    await api(\`/api/projects/\${slug}/hf-file?name=\${encodeURIComponent(state.editorFile)}\`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    });
+    state.editorFileText = content;
+    toast("File " + state.editorFile + " tersimpan! Preview Studio otomatis ter-update.");
+  } catch (err) {
+    toast("Gagal menyimpan: " + err.message);
+  }
+};
+
+window.updateBeatField = (idx, key, val) => {
+  const arr = state.editorData?.beats?.beats;
+  if (!arr || !arr[idx]) return;
+  const num = Number(val);
+  arr[idx][key] = (key === "start" || key === "end") && val !== "" && !Number.isNaN(num) ? num : val;
+};
+
+window.addBeatRow = () => {
+  if (!state.editorData?.beats) return;
+  if (!Array.isArray(state.editorData.beats.beats)) state.editorData.beats.beats = [];
+  state.editorData.beats.beats.push({ type: "big-word", bigWord: "TEKS BARU", chip: "", start: 0, end: 2 });
+  renderMain();
+};
+
+window.removeBeatRow = (idx) => {
+  const arr = state.editorData?.beats?.beats;
+  if (!arr) return;
+  arr.splice(idx, 1);
+  renderMain();
+};
+
+window.saveBeatsAndRebuild = async (slug) => {
+  try {
+    toast("Menyimpan & membangun ulang scene...");
+    await api(\`/api/projects/\${slug}/beats\`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ beats: state.editorData.beats }),
+    });
+    toast("Scene diperbarui! Preview Studio otomatis ter-refresh.");
+  } catch (err) {
+    toast("Gagal rebuild: " + err.message);
+  }
+};
+
+window.runRender = async (slug) => {
+  try {
+    const res = await api(\`/api/projects/\${slug}/render\`, { method: "POST" });
+    state.job = res.job;
+    renderMain();
+    startPolling();
+    toast("Render final MP4 dimulai...");
+  } catch (err) {
+    toast("Gagal render: " + err.message);
   }
 };
 
@@ -1334,27 +1681,91 @@ function parseBriefBasic(text) {
   const mTopic = s.match(/Nama \\/ Topik Video:\\*\\*[ \\t]*(.*)/i);
   const mRatio = s.match(/Rasio Video:\\*\\*[ \\t]*\`?([0-9]+:[0-9]+)\`?/i);
   const mLang = s.match(/Bahasa Transkrip:\\*\\*[ \\t]*\`?([a-zA-Z]+)\`?/i);
+  const mMaxDur = s.match(/Batas Durasi Maksimal[^:]*:\\*\\*[ \\t]*\`?([a-zA-Z0-9.]+)\`?/i);
   const mMood = s.match(/Catatan Gaya \\/ Mood:\\*\\*[ \\t]*(.*)/i);
   const mCta = s.match(/CTA Penutup[^:]*:\\*\\*[ \\t]*(.*)/i);
 
   const ratio = mRatio && ["9:16", "16:9", "1:1"].includes(mRatio[1]) ? mRatio[1] : "9:16";
   const langRaw = mLang ? mLang[1].toLowerCase() : "id";
   const lang = ["id", "en", "auto"].includes(langRaw) ? langRaw : "id";
+  const rawMaxDur = mMaxDur ? mMaxDur[1].trim().toLowerCase() : "asli";
+  let maxDurPreset = "asli";
+  let maxDurCustom = 30;
+  if (["15", "30", "45", "60"].includes(rawMaxDur)) {
+    maxDurPreset = rawMaxDur;
+    maxDurCustom = Number(rawMaxDur);
+  } else if (rawMaxDur && rawMaxDur !== "asli") {
+    const n = Math.round(Number(rawMaxDur));
+    if (Number.isFinite(n) && n >= 5 && n <= 600) {
+      maxDurPreset = "custom";
+      maxDurCustom = n;
+    }
+  }
   return {
     topic: cleanBriefVal(mTopic ? mTopic[1] : ""),
     ratio,
     lang,
+    maxDurPreset,
+    maxDurCustom,
     mood: cleanBriefVal(mMood ? mMood[1] : ""),
     cta: cleanBriefVal(mCta ? mCta[1] : ""),
   };
 }
 
-window.applyBasicToBrief = async (slug) => {
+window.onMaxDurChange = () => {
+  const preset = document.getElementById("basicMaxDurPreset").value;
+  const customInp = document.getElementById("basicMaxDurCustom");
+  if (!customInp) return;
+  customInp.style.display = preset === "custom" ? "" : "none";
+};
+
+window.updateGateButtons = (slug) => {
+  const proj = state.projects.find(p => p.slug === slug);
+  const isRunning = state.job && state.job.status === "running";
+  const applied = !!state.briefAppliedBySlug[slug];
+  const saved = !!state.briefSavedBySlug[slug];
+  const canPrep = !isRunning && !!proj?.status?.hasVideo && saved;
+
+  const btnSave = document.getElementById("btnSaveBrief");
+  if (btnSave) btnSave.disabled = !applied;
+  for (const id of ["btnPrepFull", "btnPrepTranscribe", "btnPrepMatte"]) {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !canPrep;
+  }
+  const hint = document.getElementById("step2GateHint");
+  if (hint) {
+    if (!proj?.status?.hasVideo) {
+      hint.textContent = "Upload minimal 1 video utama di Langkah 1 dulu.";
+      hint.style.display = "";
+    } else if (!saved) {
+      hint.textContent = 'Klik "Terapkan" lalu "Simpan Brief" di Langkah 1 terlebih dahulu.';
+      hint.style.display = "";
+    } else {
+      hint.style.display = "none";
+    }
+  }
+};
+
+window.markBriefDirty = (slug) => {
+  state.briefAppliedBySlug[slug] = false;
+  state.briefSavedBySlug[slug] = false;
+  updateGateButtons(slug);
+};
+
+window.applyAllToBrief = (slug) => {
   const topic = document.getElementById("basicTopic").value.trim();
   const ratio = document.getElementById("basicRatio").value;
   const lang = document.getElementById("basicLang").value;
+  const maxDurPreset = document.getElementById("basicMaxDurPreset").value;
+  const maxDurCustomRaw = Math.round(Number(document.getElementById("basicMaxDurCustom").value));
+  const maxDurVal = maxDurPreset === "custom"
+    ? String(Number.isFinite(maxDurCustomRaw) && maxDurCustomRaw >= 5 ? Math.min(600, maxDurCustomRaw) : 30)
+    : maxDurPreset;
   const mood = document.getElementById("basicMood").value.trim();
   const cta = document.getElementById("basicCta").value.trim();
+  const bgMode = document.getElementById("prefBgMode").value;
+  const keepBelow = document.getElementById("prefKeepBelow").value || "62";
+  const extraNote = document.getElementById("prefExtraNote").value.trim();
 
   const optLang = document.getElementById("optLang");
   if (optLang) optLang.value = lang;
@@ -1365,8 +1776,12 @@ window.applyBasicToBrief = async (slug) => {
   const topicLine = "- **Nama / Topik Video:** " + (topic || "(contoh: Promo PMB ITPLN Gelombang 2)");
   const ratioLine = "- **Rasio Video:** \`" + ratio + "\`";
   const langLine = "- **Bahasa Transkrip:** \`" + lang + "\`";
+  const maxDurLine = "- **Batas Durasi Maksimal (detik):** \`" + maxDurVal + "\`";
   const moodLine = "- **Catatan Gaya / Mood:** " + (mood || "(contoh: cepat & energik / profesional & tenang)");
   const ctaLine = "- **CTA Penutup (1,5 detik terakhir):** " + (cta || "(mis. \\"Daftar sekarang di link bio!\\" / \\"Follow untuk tips lainnya\\")");
+  const bgLine = "- **Mode Latar Belakang:** \`" + bgMode + "\`";
+  const kbLine = "- **Batas Pertahankan Bawah (%):** \`" + keepBelow + "\`";
+  const noteLine = "- **Preferensi Tambahan:** " + (extraNote || "-");
 
   const upsert = (pattern, line, sectionHeading) => {
     if (pattern.test(txt)) {
@@ -1381,12 +1796,19 @@ window.applyBasicToBrief = async (slug) => {
   upsert(/^- \\*\\*Nama \\/ Topik Video:\\*\\*.*$/m, topicLine, "## 1. Informasi Dasar");
   upsert(/^- \\*\\*Rasio Video:\\*\\*.*$/m, ratioLine, "## 1. Informasi Dasar");
   upsert(/^- \\*\\*Bahasa Transkrip:\\*\\*.*$/m, langLine, "## 1. Informasi Dasar");
+  upsert(/^- \\*\\*Batas Durasi Maksimal[^:]*:\\*\\*.*$/m, maxDurLine, "## 1. Informasi Dasar");
   upsert(/^- \\*\\*Catatan Gaya \\/ Mood:\\*\\*.*$/m, moodLine, "## 2. Referensi Gaya");
+  upsert(/^- \\*\\*Mode Latar Belakang:\\*\\*.*$/m, bgLine, "## 3. Identitas Brand, Latar Belakang, & Warna");
+  upsert(/^- \\*\\*Batas Pertahankan Bawah \\(%\\):\\*\\*.*$/m, kbLine, "## 3. Identitas Brand, Latar Belakang, & Warna");
   upsert(/^- \\*\\*CTA Penutup[^:]*:\\*\\*.*$/m, ctaLine, "## 4. Teks Wajib & Call to Action (CTA)");
+  upsert(/^- \\*\\*Preferensi Tambahan:\\*\\*.*$/m, noteLine, "## 5. Catatan Tambahan untuk AI");
 
   ed.value = txt;
-  await saveBrief(slug);
-  toast("Informasi dasar diterapkan & disimpan ke brief.md");
+  state.briefText = txt;
+  state.briefAppliedBySlug[slug] = true;
+  state.briefSavedBySlug[slug] = false;
+  updateGateButtons(slug);
+  toast("Diterapkan ke brief.md — klik Simpan Brief untuk melanjutkan ke Tahap 2");
 };
 
 function parseBriefPrefs(text) {
@@ -1412,38 +1834,6 @@ window.onBgModeChange = () => {
   wrap.style.opacity = isLower ? "1" : "0.45";
 };
 
-window.applyPrefsToBrief = async (slug) => {
-  const bgMode = document.getElementById("prefBgMode").value;
-  const keepBelow = document.getElementById("prefKeepBelow").value || "62";
-  const extraNote = document.getElementById("prefExtraNote").value.trim();
-  const ed = document.getElementById("briefEditor");
-  let txt = ed.value || "# Brief Video\\n";
-
-  const bgLine = "- **Mode Latar Belakang:** \`" + bgMode + "\`";
-  const kbLine = "- **Batas Pertahankan Bawah (%):** \`" + keepBelow + "\`";
-  const noteLine = "- **Preferensi Tambahan:** " + (extraNote || "-");
-
-  if (/^- \\*\\*Mode Latar Belakang:\\*\\*.*$/m.test(txt)) {
-    txt = txt.replace(/^- \\*\\*Mode Latar Belakang:\\*\\*.*$/m, bgLine);
-  } else {
-    txt = txt.trimEnd() + "\\n\\n## Preferensi Latar Belakang\\n" + bgLine + "\\n";
-  }
-  if (/^- \\*\\*Batas Pertahankan Bawah \\(%\\):\\*\\*.*$/m.test(txt)) {
-    txt = txt.replace(/^- \\*\\*Batas Pertahankan Bawah \\(%\\):\\*\\*.*$/m, kbLine);
-  } else {
-    txt = txt.replace(bgLine, bgLine + "\\n" + kbLine);
-  }
-  if (/^- \\*\\*Preferensi Tambahan:\\*\\*.*$/m.test(txt)) {
-    txt = txt.replace(/^- \\*\\*Preferensi Tambahan:\\*\\*.*$/m, noteLine);
-  } else {
-    txt = txt.trimEnd() + "\\n" + noteLine + "\\n";
-  }
-
-  ed.value = txt;
-  await saveBrief(slug);
-  toast("Preferensi latar diterapkan & disimpan ke brief.md");
-};
-
 window.saveBrief = async (slug) => {
   const content = document.getElementById("briefEditor").value;
   await api(\`/api/projects/\${slug}/brief\`, {
@@ -1452,7 +1842,9 @@ window.saveBrief = async (slug) => {
     body: JSON.stringify({ content }),
   });
   state.briefText = content;
-  toast("brief.md tersimpan!");
+  state.briefSavedBySlug[slug] = true;
+  updateGateButtons(slug);
+  toast("brief.md tersimpan! Tahap 2 siap dijalankan.");
 };
 
 window.saveTranscript = async (slug) => {
@@ -1499,13 +1891,18 @@ function startPolling() {
     const res = await api("/api/jobs/current");
     state.job = res.job;
     const logEl = document.getElementById("jobLog");
-    if (logEl && state.job) {
+    if (logEl && state.job && state.job.mode !== "render") {
       logEl.textContent = state.job.log;
       logEl.scrollTop = logEl.scrollHeight;
     }
+    const rLogEl = document.getElementById("renderLog");
+    if (rLogEl && state.job && state.job.mode === "render") {
+      rLogEl.textContent = state.job.log;
+      rLogEl.scrollTop = rLogEl.scrollHeight;
+    }
     if (!state.job || state.job.status !== "running") {
       clearInterval(state.pollTimer);
-      toast(state.job?.status === "done" ? "Prep lokal selesai!" : "Proses berakhir");
+      toast(state.job?.status === "done" ? (state.job?.mode === "render" ? "Render MP4 selesai!" : "Prep lokal selesai!") : "Proses berakhir");
       await loadAll(true);
     }
   }, 1500);
@@ -1767,6 +2164,64 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 500, { error: "Preview gagal start di port 3002. " + errLog.slice(-300) });
         }
         return sendJson(res, 200, { ok: true, url: `http://localhost:3002/#project/${slug}` });
+      }
+
+      // Scene editor metadata & files
+      if (req.method === "GET" && rest === "editor") {
+        const files = await listEditableHfFiles(slug);
+        const beatsPath = path.join(PROJECTS_DIR, slug, "beats.json");
+        let beats = null;
+        const hasBeats = await exists(beatsPath);
+        if (hasBeats) {
+          try {
+            beats = JSON.parse((await fsp.readFile(beatsPath, "utf8")).replace(/^\uFEFF/, ""));
+          } catch {
+            beats = null;
+          }
+        }
+        return sendJson(res, 200, { files, hasBeats: !!beats, beats });
+      }
+
+      // Read/write individual file inside projects/<slug>/
+      if (rest === "hf-file") {
+        const relName = u.searchParams.get("name") || "";
+        const target = safeHfFilePath(slug, relName);
+        if (req.method === "GET") {
+          if (!(await exists(target))) return sendJson(res, 404, { error: "File tidak ditemukan" });
+          return sendJson(res, 200, { name: relName, content: await fsp.readFile(target, "utf8") });
+        }
+        if (req.method === "PUT") {
+          const body = await readJsonBody(req);
+          await fsp.writeFile(target, String(body.content ?? ""), "utf8");
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      // Save beats.json and rebuild compositions via build-scenes.mjs
+      if (req.method === "PUT" && rest === "beats") {
+        const body = await readJsonBody(req);
+        if (!body.beats || typeof body.beats !== "object") {
+          return sendJson(res, 400, { error: "Format beats.json tidak valid." });
+        }
+        const beatsPath = path.join(PROJECTS_DIR, slug, "beats.json");
+        await fsp.writeFile(beatsPath, JSON.stringify(body.beats, null, 2) + "\n", "utf8");
+        const buildScript = path.join(ROOT, "scripts", "build-scenes.mjs");
+        if (await exists(buildScript)) {
+          await new Promise((resolve, reject) => {
+            const p = spawn(process.execPath, [buildScript, slug], { cwd: ROOT, windowsHide: true });
+            let err = "";
+            p.stderr.on("data", (d) => { err += d.toString(); });
+            p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err || `build-scenes exit ${code}`))));
+            p.on("error", reject);
+          });
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // Direct render final MP4 from dashboard
+      if (req.method === "POST" && rest === "render") {
+        const job = startRenderJob(slug);
+        return sendJson(res, 200, { job });
       }
     }
 

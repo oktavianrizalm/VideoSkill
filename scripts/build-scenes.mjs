@@ -43,7 +43,7 @@ if (fs.existsSync(transcriptPath)) {
   }
 }
 
-function resolveTime(val, after = 0, fallback = 0) {
+function resolveSourceTime(val, after = 0, fallback = 0) {
   if (typeof val === "number") return val;
   if (typeof val === "string" && words.length) {
     const target = val.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -55,6 +55,45 @@ function resolveTime(val, after = 0, fallback = 0) {
 
 const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const r2 = (n) => Number(n.toFixed(2));
+
+const segments = [];
+if (Array.isArray(spec.segments) && spec.segments.length) {
+  let tlCursor = 0;
+  let srcCursor = 0;
+  for (const seg of spec.segments) {
+    const srcIn = resolveSourceTime(seg.in, srcCursor, srcCursor);
+    const srcOut = resolveSourceTime(seg.out, srcIn, prep.duration || 15);
+    const dur = r2(Math.max(0.1, srcOut - srcIn));
+    segments.push({ in: r2(srcIn), out: r2(srcOut), dur, tlStart: r2(tlCursor) });
+    tlCursor = r2(tlCursor + dur);
+    srcCursor = srcOut;
+  }
+}
+
+function mapSourceToTimeline(srcTime) {
+  if (!segments.length) return srcTime;
+  for (const seg of segments) {
+    if (srcTime >= seg.in - 0.15 && srcTime <= seg.out + 0.15) {
+      const clamped = Math.max(seg.in, Math.min(seg.out, srcTime));
+      return r2(seg.tlStart + (clamped - seg.in));
+    }
+  }
+  return null;
+}
+
+function resolveTime(val, after = 0, fallback = 0) {
+  if (typeof val === "number") return val;
+  if (typeof val === "string" && words.length) {
+    const target = val.toLowerCase().replace(/[^a-z0-9]/g, "");
+    for (const w of words) {
+      const tlTime = mapSourceToTimeline(w.start);
+      if (tlTime !== null && tlTime >= after - 0.1 && (w.norm === target || w.norm.includes(target))) {
+        return r2(tlTime);
+      }
+    }
+  }
+  return fallback;
+}
 
 const SCRAMBLE_FN = `
       function scramble(tl, el, finalText, at, dur) {
@@ -312,11 +351,19 @@ beats.forEach((b, idx) => {
   frontHosts.push(`<div id="${frontId}" class="front" data-composition-id="${frontId}" data-composition-src="compositions/${frontId}.html" data-start="${start}" data-duration="${dur}" data-track-index="2" data-track-kind="graphics" data-width="1080" data-height="1920"></div>`);
 });
 
-const footageDur = Number(spec.footageDuration || prep.duration || 15);
+const segDurTotal = segments.length ? r2(segments.reduce((acc, s) => acc + s.dur, 0)) : 0;
+const footageDur = segments.length ? segDurTotal : Number(spec.footageDuration || prep.duration || 15);
 const totalDur = r2(footageDur + 1.68);
 const hasBgm = fs.existsSync(path.join(projDir, "assets", "music", "bgm.mp3"));
 const bgmDur = Number(spec.bgmDuration || Math.min(totalDur, footageDur));
 const isKeepOriginal = prep.bgMode === "keep-original";
+const personSrc = isKeepOriginal ? "assets/person.mp4" : "assets/person.webm";
+const personClipsHtml = segments.length
+  ? segments.map((s, i) => `<video id="person-${i + 1}" class="clip person-clip" data-start="${s.tlStart}" data-duration="${s.dur}" data-media-start="${s.in}" data-track-index="0" src="${personSrc}" muted playsinline data-layout-allow-occlusion></video>`).join("\n        ")
+  : `<video id="person" class="clip" data-start="0" data-duration="${r2(footageDur)}" data-track-index="0" src="${personSrc}" muted playsinline data-layout-allow-occlusion></video>`;
+const voClipsHtml = segments.length
+  ? segments.map((s, i) => `<audio id="vo-${i + 1}" class="clip" data-start="${s.tlStart}" data-duration="${s.dur}" data-media-start="${s.in}" data-track-index="3" src="assets/voice.m4a" data-volume="1"></audio>`).join("\n      ")
+  : `<audio id="vo" class="clip" data-start="0" data-duration="${r2(footageDur)}" data-track-index="3" src="assets/voice.m4a" data-volume="1"></audio>`;
 
 const punchLines = punchIns.map(
   (p) => `      tl.to("#cam", { scale: ${p.scale}, duration: 0.32, ease: "power3.inOut" }, ${r2(p.at)});\n      tl.to("#cam", { scale: 1.0, duration: 0.35, ease: "power3.inOut" }, ${r2(p.backAt)});`
@@ -336,7 +383,7 @@ const indexHtml = `<!doctype html>
       #bg { position: absolute; inset: 0; z-index: 0; background: radial-gradient(120% 60% at 50% 38%, #ffffff 0%, #f6f6f3 55%, #ecece8 100%); }
       #floor { position: absolute; left: 0; right: 0; bottom: 0; height: 520px; z-index: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.035) 100%); }
       #cam { position: absolute; inset: 0; z-index: 2; }
-      #person { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: contain; }
+      #person, .person-clip { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; object-fit: contain; }
       .back { z-index: 1; }
       .front { z-index: 3; }
     </style>
@@ -346,15 +393,14 @@ const indexHtml = `<!doctype html>
       <div id="bg"></div>
       <div id="floor"></div>
       <div id="cam" data-layout-allow-occlusion>
-        <video id="person" class="clip" data-start="0" data-duration="${r2(footageDur)}" data-track-index="0"
-               src="${isKeepOriginal ? "assets/person.mp4" : "assets/person.webm"}" muted playsinline data-layout-allow-occlusion></video>
+        ${personClipsHtml}
         <img id="person-hold" class="clip" data-start="${r2(footageDur)}" data-duration="1.68" data-track-index="0"
              src="assets/person_last.png" alt="" data-layout-allow-occlusion
              style="position:absolute;left:0;top:0;width:1080px;height:1920px;object-fit:contain" />
       </div>
       ${backHosts.join("\n      ")}
       ${frontHosts.join("\n      ")}
-      <audio id="vo" class="clip" data-start="0" data-duration="${r2(footageDur)}" data-track-index="3" src="assets/voice.m4a" data-volume="1"></audio>
+      ${voClipsHtml}
       ${sfxClips.join("\n      ")}
       ${hasBgm ? `<audio id="bgm" class="clip" data-start="0" data-duration="${r2(bgmDur)}" data-track-index="6" src="assets/music/bgm.mp3" data-volume="0.14"></audio>` : ""}
     </div>

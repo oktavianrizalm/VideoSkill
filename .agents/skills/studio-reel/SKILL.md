@@ -73,7 +73,8 @@ Run every command from the repo root unless it says otherwise.
 
 Jika user meminta misalnya `"Buatkan video dari bahan/<nama-project> pakai /studio-reel"`:
 1. **Baca paket bahan** di `bahan/<nama-project>/`:
-   - `brief.md`: baca rasio (`9:16` / `16:9`), **Mode Latar Belakang** (`remove-all` / `keep-lower` / `keep-original` / `waist-up`), warna brand/latar, link referensi Instagram, teks wajib, CTA penutup, dan preferensi tambahan user.
+   - `brief.md`: baca rasio (`9:16` / `16:9`), **Batas Durasi Maksimal (detik)** (`asli` atau angka detik, mis. `15`, `30`, `45`, `60`), **Mode Latar Belakang** (`remove-all` / `keep-lower` / `keep-original` / `waist-up`), warna brand/latar, link referensi Instagram, teks wajib, CTA penutup, dan preferensi tambahan user.
+     - **Aturan Batas Durasi Maksimal:** jika bukan `asli` dan durasi footage asli + `1.68` detik hold CTA melebihi batas maksimal, JANGAN potong asal-asalan. Baca `work/<slug>_summary.txt` dan `work/<slug>.json`, pertahankan poin-poin wajib di `brief.md` (*Hook*, *Teks/Angka Penting*, argumen inti, dan *CTA Penutup*), buang jeda diam/filler/pengulangan terlebih dahulu pada batas kata/kalimat yang bersih, lalu tulis `segments: [{"in": <detik>, "out": <detik>}, ...]` di `projects/<slug>/beats.json` sehingga `total(out - in) + 1.68 <= batas_maksimal`. `build-scenes.mjs` akan otomatis menyambung segmen dengan `data-media-start` dan memetakan `atWord`/`backAtWord` ke timeline baru.
      - `remove-all` (default): latar studio polos `#F5F5F2` + `person.webm`.
      - `keep-lower`: `person.webm` sudah berisi orang + sofa/kursi bagian bawah utuh dengan tembok atas transparan; tempatkan teks besar di area atas (belakang kepala).
      - `keep-original`: pertahankan latar & kursi asli dari footage (`person.mp4`/footage asli sebagai layer latar); jangan hapus ruangan/kursinya.

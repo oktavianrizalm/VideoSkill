@@ -1,0 +1,35 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .hf-line {
+      position: absolute; left: 0; top: 330px; width: 100%; text-align: center;
+      font-family: "Inter", sans-serif; font-weight: 300; font-size: 76px; line-height: 1.1;
+      letter-spacing: -0.03em; color: #111111;
+    }
+    #hf-l2 { opacity: 0; }
+    #hf-chipwrap { position: absolute; left: 0; top: 450px; width: 100%; text-align: center; }
+    #hf-chip {
+      display: inline-block; background: #c6f432; color: #111111; padding: 6px 44px 18px;
+      font-family: "Inter", sans-serif; font-weight: 800; font-size: 170px; line-height: 1;
+      letter-spacing: -0.06em; opacity: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="hook-front" data-width="1080" data-height="1920">
+    <div id="hf-l1" class="hf-line">kuliah,</div>
+    <div id="hf-l2" class="hf-line">terus pengen langsung</div>
+    <div id="hf-chipwrap" data-layout-allow-overflow><span id="hf-chip">kerja?</span></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // Frame 0 already carries the hook line.
+      tl.fromTo("#hf-l1", { opacity: 1, y: 0, scale: 1.06 }, { scale: 1, duration: 0.5, ease: "power3.out" }, 0);
+      tl.to("#hf-l1", { opacity: 0, y: -40, duration: 0.2, ease: "power2.in" }, 1.5);
+      tl.fromTo("#hf-l2", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 1.6);
+      tl.fromTo("#hf-chip", { opacity: 0, scale: 0.3, rotation: -14 },
+        { opacity: 1, scale: 1, rotation: -4, duration: 0.42, ease: "back.out(1.8)" }, 2.58);
+      tl.to(["#hf-l2", "#hf-chip"], { opacity: 0, y: -60, duration: 0.2, ease: "power2.in" }, 3.08);
+      window.__timelines["hook-front"] = tl;
+    })();
+  </script>
+</template>

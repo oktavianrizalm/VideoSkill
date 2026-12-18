@@ -1,0 +1,10 @@
+torch==2.15.0
+torchvision==0.29.2
+mlx-whisper==0.4.3
+opencv-python==5.1.0.95
+av==19.0.2
+tqdm==4.70.1
+PIMS==0.7
+numpy==2.5.5
+reportlab==5.1.3
+pypdfium2==5.15.2

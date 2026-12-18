@@ -1,0 +1,166 @@
+# VideoSkill Studio
+
+Ubah footage orang bicara menjadi **reel vertikal 9:16 bergaya studio** (latar polos bersih, *kinetic typography* gaya *aslaniedits*, SFX, foto pendukung, dan musik latar) yang dirender menggunakan **HyperFrames**.
+
+> **100% Lokal & 0 API Key Berbayar**  
+> Pekerjaan berat/mekanis (transkrip per kata & hapus latar belakang) dijalankan 100% di komputer lokal agar hemat kuota AI. Otak kreatifnya tetap **AI Agent** yang sudah kamu pakai (**Antigravity** atau **Claude Code**) melalui skill `/studio-reel`.
+
+![Tampilan VideoSkill Studio Dashboard](docs/dashboard-preview.png)
+
+---
+
+## Ringkasan Alur Pekerjaan (Workflow)
+
+```mermaid
+flowchart LR
+    A["1. Siapkan Bahan & Brief\n(bahan/<nama-project>/)"] --> B["2. Prep Lokal (0 Kuota AI)\nffprobe + Whisper + RVM"]
+    B --> C["2b. Koreksi Typo Transkrip\n& Cek Preview Hapus Latar"]
+    C --> D["3. Edit oleh AI Agent\n/studio-reel -> SPEC & Scene"]
+    D --> E["4. Preview, Revisi via Chat\n& Render Final (-14 LUFS)"]
+```
+
+Inti desain workflow ini adalah **memisahkan pekerjaan mekanis dari pekerjaan kreatif**:
+1. **Lokal (Gratis & Cepat):** Menyiapkan struktur folder proyek, membaca durasi/resolusi video (`ffprobe`), membuat transkrip per kata (`whisper`), menghapus latar belakang orang (`RobustVideoMatting`), dan menyalin aset pendukung.
+2. **AI Agent (Kreatif):** Membaca `brief.md`, transkrip yang sudah dikoreksi, video tanpa latar, foto/logo, musik, dan referensi gaya (link Instagram atau video `.mp4`), lalu menyusun `SPEC.md`, membangun animasi HyperFrames, mengecek *safe zone* Reels, dan menyajikan preview.
+
+---
+
+## 1. Instalasi Pertama Kali
+
+Jalankan sekali saja setelah `git clone`.
+
+### Windows 10 / 11
+Butuh `winget` (bawaan Windows 11; di Windows 10 pasang *App Installer* dari Microsoft Store) dan Git.
+
+```powershell
+git clone https://github.com/oktavianrizalm/VideoSkill.git
+cd VideoSkill
+powershell -ExecutionPolicy Bypass -File setup.ps1          # pasang Python venv, torch, RVM, faster-whisper (~2 GB)
+npx hyperframes skills update                               # pasang skill HyperFrames & aset SFX gratis
+powershell -ExecutionPolicy Bypass -File setup.ps1 -Check   # pastikan semua status [ok]
+```
+
+### macOS (Apple Silicon)
+
+```bash
+git clone https://github.com/oktavianrizalm/VideoSkill.git
+cd VideoSkill
+./setup.sh                      # pasang Python venv, torch, RVM, mlx-whisper (~2 GB)
+npx hyperframes skills update   # pasang skill HyperFrames & aset SFX gratis
+./setup.sh --check              # pastikan semua status ✓
+```
+
+Catatan perbedaan platform:
+- **Transkrip:** Windows memakai `faster-whisper`, macOS memakai `mlx-whisper` (format JSON keluaran sama).
+- **Hapus Latar:** Otomatis memakai GPU NVIDIA (CUDA) di Windows atau Apple GPU (MPS) di Mac. Jika Windows tanpa GPU NVIDIA, proses berjalan di CPU (~3–8 menit per 15 detik video; pilih model `mobilenetv3` agar lebih cepat).
+- **Skill:** Di Windows ditautkan dengan *junction* (tidak butuh hak Administrator).
+
+---
+
+## 2. Alur Kerja 4 Langkah (Cara Pakai Sehari-hari)
+
+Kamu bisa menjalankan workflow ini lewat **Dashboard Lokal (visual, klik & drag-and-drop)** atau langsung lewat **Terminal**.
+
+### Cara A — Menggunakan Dashboard Lokal (Direkomendasikan)
+
+Jalankan Control Panel lokal (1 file Node.js, tanpa instalasi paket tambahan, tanpa API key):
+
+```bash
+node scripts/dashboard.mjs
+```
+
+Buka **`http://localhost:3456`** di browser, lalu ikuti 4 langkah di layar:
+
+#### Langkah 1 — Buat Proyek, Upload Bahan, & Isi `brief.md`
+1. Ketik nama proyek di sidebar kiri (misalnya `promo-mei`) lalu klik **`+ Buat`** — folder `bahan/promo-mei/` otomatis dibuat dari `bahan/_template/`.
+2. Masukkan bahan dengan *drag & drop* atau tombol **`+ Pilih`** ke 4 kotak yang tersedia:
+   - **Video Utama (`video/`)** — footage utama orang bicara (`.mp4` / `.mov`).
+   - **Foto / Logo (`foto/`)** — foto pendukung, B-roll, atau logo (`.png` / `.jpg` / `.webp`).
+   - **Musik Latar (`musik/`)** — lagu latar opsional (`.mp3` / `.wav` / `.m4a`).
+   - **Video Referensi (`referensi/`)** — tempel **link Instagram / Reels** lewat input **`+ Link`** (otomatis tersimpan ke `referensi/links.txt` & tersinkron ke `brief.md`), dan/atau upload file `.mp4` cadangan jika link IG membutuhkan login.
+3. Lengkapi **`brief.md`** di bawahnya (rasio `9:16` / `16:9`, warna brand, teks wajib, dan CTA penutup), lalu klik **`Simpan Brief`**.
+
+#### Langkah 2 — Jalankan Persiapan Lokal (Transkrip + Hapus BG)
+1. Pilih bahasa transkrip (`id` / `en` / `auto`), model hapus latar (`resnet50` untuk hasil paling rapi, `mobilenetv3` lebih cepat di CPU), dan model Whisper (`turbo` / `small`).
+2. Klik **`▶ Jalankan Prep Lengkap`** (atau jalankan terpisah: *Transkrip Saja* / *Hapus BG Saja*).
+3. Pantau log proses secara langsung. Setelah selesai:
+   - Periksa hasil potongan latar pada gambar **Cek Hasil Hapus Latar**.
+   - Perbaiki typo nama brand atau istilah khusus di **Editor Koreksi Typo Transkrip**, lalu klik **`Simpan Transkrip`**.
+
+#### Langkah 3 — Kirim ke AI Agent (1 Baris Prompt)
+1. Klik tombol **`Salin Prompt untuk AI`** di panel Langkah 3:
+   ```text
+   Buatkan video dari bahan/<nama-project> pakai /studio-reel
+   ```
+2. Tempel di chat **Antigravity** atau **Claude Code** yang membuka folder repo ini.
+3. AI Agent akan otomatis membaca `brief.md`, transkrip yang sudah dikoreksi, video tanpa latar, `foto/`, `musik/`, serta referensi gaya (`referensi/links.txt` / `.mp4`), lalu membuat `SPEC.md`, menyusun scene HyperFrames, mengecek *safe zone* Reels, dan memberikan tautan preview.
+
+#### Langkah 4 — Revisi & Render Final
+1. Minta revisi langsung lewat chat biasa (ganti warna, posisi teks, durasi, penempatan foto/logo, dll.).
+2. Jika sudah cocok, minta AI melakukan render final (atau jalankan `.\scripts\render.ps1 -Project <nama-project> -Name <nama-project>_v1`).
+3. Putar hasil akhirnya langsung di **Pemutar Hasil Render (`output/`)** pada panel Langkah 4 di dashboard.
+
+---
+
+### Cara B — Menggunakan Terminal (CLI)
+
+Jika lebih nyaman tanpa browser:
+
+1. **Copy template folder:**
+   ```powershell
+   # Windows
+   Copy-Item -Recurse bahan\_template bahan\promo-mei
+   # Mac
+   cp -R bahan/_template bahan/promo-mei
+   ```
+   Masukkan media ke `video/`, `foto/`, `musik/`, `referensi/`, lalu isi `brief.md`.
+
+2. **Jalankan persiapan lokal:**
+   ```powershell
+   # Windows
+   .\scripts\prep-project.ps1 bahan\promo-mei
+
+   # Mac
+   ./scripts/prep-project.sh bahan/promo-mei
+   ```
+   Koreksi typo (jika ada) di `work/promo-mei_transcript.txt` dan cek `work/promo-mei_matte_check.jpg`.
+
+3. **Minta AI mengedit** di Antigravity / Claude Code:
+   ```text
+   Buatkan video dari bahan/promo-mei pakai /studio-reel
+   ```
+
+4. **Revisi via chat & render final** ke `output/promo-mei_v1.mp4`.
+
+---
+
+## 3. Struktur Repository
+
+| Folder / File | Fungsi |
+| --- | --- |
+| `bahan/_template/` | Template proyek standar (`video/`, `foto/`, `musik/`, `referensi/`, `brief.md`) |
+| `scripts/dashboard.mjs` | Control Panel lokal berbasis browser (`http://localhost:3456`, 0 API key) |
+| `scripts/prep-project.ps1`, `prep-project.sh` | Script 1-perintah persiapan bahan lokal (Windows & Mac) |
+| `scripts/matte.py`, `scripts/transcribe.py` | Engine hapus latar (*RobustVideoMatting*) & transkrip per kata (*Whisper*) |
+| `scripts/render.ps1` | Render proyek HyperFrames + normalisasi audio ke `-14 LUFS` |
+| `.agents/skills/studio-reel/` | Skill `/studio-reel`: aturan gaya, katalog scene, & alur kerja AI |
+| `.agents/rules/` | Aturan proyek untuk Antigravity |
+| `setup.ps1`, `setup.sh` | Installer otomatis dependensi lokal untuk Windows dan macOS |
+| `template/` | Template proyek HyperFrames kosong `1080x1920` |
+| `projects/pmb-itpln/` | Contoh proyek reel lengkap (sumber scene yang bisa dipakai ulang) |
+| `output/pmb-itpln_v1.mp4` | Video contoh hasil render |
+| `docs/dashboard-preview.png` | Screenshot tampilan VideoSkill Studio Dashboard |
+
+> **Privasi Media (`.gitignore`):** Folder `.venv/`, `models/`, semua proyek di `bahan/*` (kecuali `bahan/_template/`), `work/`, `footage/`, `music/`, `ref/`, dan `output/*` (kecuali video contoh) **tidak akan ikut ter-push ke GitHub**.
+
+---
+
+## 4. Memperbarui Repo
+
+Jika ada pembaruan skill, template, atau dashboard di repo ini:
+
+```bash
+git pull
+```
+
+Karena skill terhubung lewat *symlink*/*junction*, pembaruan akan langsung aktif di Antigravity / Claude Code tanpa perlu setup ulang.

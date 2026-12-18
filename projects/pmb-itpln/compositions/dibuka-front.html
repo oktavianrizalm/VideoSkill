@@ -1,0 +1,24 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .df-l { position: absolute; left: 0; width: 100%; text-align: center; font-family: "Inter", sans-serif; letter-spacing: -0.03em; opacity: 0; }
+    #df-1 { top: 300px; font-weight: 300; font-size: 64px; color: #9a9a96; }
+    #df-2 { top: 380px; font-weight: 700; font-size: 80px; color: #111111; }
+    #df-2 em { font-style: normal; color: #111111; display: inline-block; }
+  </style>
+  <div id="root" data-composition-id="dibuka-front" data-width="1080" data-height="1920">
+    <div id="df-1" class="df-l">gelombangnya</div>
+    <div id="df-2" class="df-l"><em id="df-arrow">&rarr;</em> sebentar lagi</div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#df-1", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.26, ease: "power3.out" }, 0.08);
+      tl.fromTo("#df-2", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.26, ease: "power3.out" }, 0.6);
+      tl.fromTo("#df-arrow", { x: -30 }, { x: 0, duration: 0.3, ease: "back.out(2)" }, 0.6);
+      tl.to("#df-1", { color: "#c9c9c4", duration: 0.2 }, 1.14);
+      tl.to(["#df-1", "#df-2"], { opacity: 0, y: -40, duration: 0.18, ease: "power2.in" }, 1.55);
+      window.__timelines["dibuka-front"] = tl;
+    })();
+  </script>
+</template>

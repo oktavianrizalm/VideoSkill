@@ -1,0 +1,40 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #cb-word {
+      position: absolute; left: 0; top: 520px; width: 100%; text-align: center;
+      font-family: "Inter", sans-serif; font-weight: 800; font-size: 190px; line-height: 1;
+      letter-spacing: -0.06em; color: #111111; opacity: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="cta-back" data-width="1080" data-height="1920">
+    <div id="cb-word" data-layout-allow-occlusion data-layout-allow-overflow>stay tune</div>
+  </div>
+  <script>
+    (function () {
+      function scramble(tl, el, finalText, at, dur) {
+        const G = "#%&@$*+=?!<>/01xzqkw";
+        const st = { p: 0 };
+        tl.fromTo(st, { p: 0 }, {
+          p: 1, duration: dur, ease: "none",
+          onUpdate: function () {
+            const n = finalText.length, fr = Math.floor(this.time() * 24);
+            let s = "";
+            for (let i = 0; i < n; i++) {
+              const ch = finalText[i];
+              if (ch === " " || st.p * (n + 1) > i + 1) { s += ch; continue; }
+              const h = (((i + 3) * 73856093) ^ ((fr + 7) * 19349663)) >>> 0;
+              s += G[h % G.length];
+            }
+            el.textContent = s;
+          },
+        }, at);
+      }
+      const tl = gsap.timeline({ paused: true });
+      const w = document.querySelector("#cb-word");
+      tl.fromTo(w, { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.28, ease: "power3.out" }, 0.12);
+      scramble(tl, w, "stay tune", 0.12, 0.5);
+      window.__timelines["cta-back"] = tl;
+    })();
+  </script>
+</template>

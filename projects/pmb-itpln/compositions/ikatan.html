@@ -1,0 +1,38 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #ik-row1 { position: absolute; left: 0; top: 300px; width: 100%; display: flex; justify-content: center; align-items: center; gap: 26px; }
+    #ik-box { width: 96px; height: 96px; border: 7px solid #111111; border-radius: 14px; background: #ffffff; opacity: 0; position: relative; }
+    #ik-box svg { position: absolute; left: -4px; top: -14px; width: 110px; height: 110px; overflow: visible; }
+    #ik-chip {
+      display: inline-block; background: #c6f432; color: #111111; padding: 4px 26px 12px;
+      font-family: "Inter", sans-serif; font-weight: 800; font-size: 82px; line-height: 1; letter-spacing: -0.04em; opacity: 0;
+    }
+    #ik-big {
+      position: absolute; left: 0; top: 430px; width: 100%; text-align: center;
+      font-family: "Playfair Display", serif; font-style: italic; font-weight: 600; font-size: 150px; line-height: 1;
+      letter-spacing: -0.02em; color: #111111;
+    }
+    #ik-big span { display: inline-block; opacity: 0; white-space: pre; }
+  </style>
+  <div id="root" data-composition-id="ikatan" data-width="1080" data-height="1920">
+    <div id="ik-row1">
+      <div id="ik-box">
+        <svg viewBox="0 0 110 110"><path id="ik-check" d="M18 58 L44 84 L98 18" fill="none" stroke="#111111" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="130" stroke-dashoffset="130"/></svg>
+      </div>
+      <span id="ik-chip">program</span>
+    </div>
+    <div id="ik-big" data-layout-allow-overflow><span>i</span><span>k</span><span>a</span><span>t</span><span>a</span><span>n</span><span> </span><span>k</span><span>e</span><span>r</span><span>j</span><span>a</span></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#ik-box", { opacity: 0, scale: 0.4, rotation: -20 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.3, ease: "back.out(2)" }, 0.0);
+      tl.fromTo("#ik-chip", { opacity: 0, x: -40, rotation: -10 }, { opacity: 1, x: 0, rotation: -3, duration: 0.35, ease: "back.out(1.8)" }, 0.27);
+      tl.fromTo("#ik-big span", { opacity: 0, y: 70 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out", stagger: 0.025 }, 0.62);
+      tl.fromTo("#ik-check", { strokeDashoffset: 130 }, { strokeDashoffset: 0, duration: 0.28, ease: "power2.out" }, 1.0);
+      tl.to(["#ik-row1", "#ik-big"], { opacity: 0, y: -50, duration: 0.18, ease: "power2.in" }, 1.4);
+      window.__timelines["ikatan"] = tl;
+    })();
+  </script>
+</template>

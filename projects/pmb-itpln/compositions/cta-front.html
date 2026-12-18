@@ -1,0 +1,40 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #cf-row { position: absolute; left: 0; top: 320px; width: 100%; display: flex; justify-content: center; align-items: center; gap: 22px; }
+    #cf-ig { width: 104px; height: 104px; border: 9px solid #111111; border-radius: 30px; position: relative; background: #ffffff; opacity: 0; }
+    #cf-ig .lens { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 9px solid #111111; border-radius: 50%; }
+    #cf-ig .dot { position: absolute; right: 13px; top: 13px; width: 12px; height: 12px; background: #111111; border-radius: 50%; }
+    #cf-chip {
+      display: inline-block; background: #c6f432; color: #111111; padding: 6px 30px 14px;
+      font-family: "Inter", sans-serif; font-weight: 800; font-size: 80px; line-height: 1; letter-spacing: -0.04em; opacity: 0;
+    }
+    .px { position: absolute; width: 30px; height: 30px; background: #c6f432; opacity: 0; left: 600px; top: 360px; }
+    .px.k { background: #111111; width: 14px; height: 14px; }
+  </style>
+  <div id="root" data-composition-id="cta-front" data-width="1080" data-height="1920">
+    <div id="cf-row">
+      <div id="cf-ig"><div class="lens"></div><div class="dot"></div></div>
+      <span id="cf-chip">@gabungitpln</span>
+    </div>
+    <div id="cf-px" data-layout-ignore>
+      <div class="px"></div><div class="px k"></div><div class="px"></div><div class="px"></div>
+      <div class="px k"></div><div class="px"></div><div class="px"></div><div class="px k"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#cf-ig", { opacity: 0, scale: 0.3, rotation: -25 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.38, ease: "back.out(2)" }, 0.86);
+      tl.fromTo("#cf-chip", { opacity: 0, scale: 0.4, rotation: 10 }, { opacity: 1, scale: 1, rotation: -3, duration: 0.42, ease: "back.out(1.8)" }, 1.52);
+      const v = [[-380,-60],[-260,90],[300,-80],[400,70],[180,120],[-120,-130],[120,-140],[-420,40]];
+      document.querySelectorAll("#cf-px .px").forEach((el, i) => {
+        tl.fromTo(el, { opacity: 0, x: 0, y: 0, scale: 0.2, rotation: 0 },
+          { opacity: 1, x: v[i][0], y: v[i][1], scale: 1, rotation: (i % 2 ? 45 : -30), duration: 0.45, ease: "power3.out" }, 1.54 + i * 0.015);
+        tl.to(el, { opacity: 0, scale: 0.4, duration: 0.3, ease: "power2.in" }, 2.1 + i * 0.01);
+      });
+      tl.to("#cf-chip", { scale: 1.04, duration: 0.2, ease: "power2.inOut", yoyo: true, repeat: 1 }, 2.15);
+      window.__timelines["cta-front"] = tl;
+    })();
+  </script>
+</template>

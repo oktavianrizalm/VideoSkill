@@ -1,0 +1,43 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #pb-word {
+      position: absolute; left: 0; top: 430px; width: 100%; text-align: center;
+      font-family: "Inter", sans-serif; font-weight: 900; font-size: 260px; line-height: 1;
+      letter-spacing: -0.05em; color: #111111; opacity: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="pmb-back" data-width="1080" data-height="1920">
+    <div id="pb-word" data-layout-allow-occlusion data-layout-allow-overflow>pmb</div>
+  </div>
+  <script>
+    (function () {
+      function scramble(tl, el, finalText, at, dur) {
+        const G = "#%&@$*+=?!<>/01XZQKW";
+        const st = { p: 0 };
+        tl.fromTo(st, { p: 0 }, {
+          p: 1, duration: dur, ease: "none",
+          onUpdate: function () {
+            const n = finalText.length, fr = Math.floor(this.time() * 24);
+            let s = "";
+            for (let i = 0; i < n; i++) {
+              const ch = finalText[i];
+              if (ch === " " || st.p * (n + 1) > i + 1) { s += ch; continue; }
+              const h = (((i + 3) * 73856093) ^ ((fr + 7) * 19349663)) >>> 0;
+              s += G[h % G.length];
+            }
+            el.textContent = s;
+          },
+        }, at);
+      }
+      const tl = gsap.timeline({ paused: true });
+      const w = document.querySelector("#pb-word");
+      tl.fromTo(w, { opacity: 0, y: 60 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.1);
+      scramble(tl, w, "pmb", 0.1, 0.4);
+      scramble(tl, w, "ITPLN", 1.6, 0.5);
+      tl.fromTo(w, { scale: 1 }, { scale: 1.06, duration: 0.25, ease: "power3.out", yoyo: true, repeat: 1 }, 1.6);
+      tl.to(w, { opacity: 0, y: -40, duration: 0.18, ease: "power2.in" }, 2.4);
+      window.__timelines["pmb-back"] = tl;
+    })();
+  </script>
+</template>

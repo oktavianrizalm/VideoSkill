@@ -1,0 +1,14 @@
+# Windows / Linux. torch + torchvision dipasang terpisah oleh setup.ps1
+# (versi CUDA kalau ada GPU NVIDIA, kalau tidak versi CPU).
+faster-whisper>=1.1
+# DLL CUDA 12 untuk ctranslate2 (faster-whisper di GPU NVIDIA); torch sendiri CUDA 13.
+# Dimuat oleh scripts/transcribe.py. Tidak berbahaya di laptop tanpa NVIDIA.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
+opencv-python>=4.10
+av>=12,<17      # av 17+ memutus faster-whisper 1.2 (metadata_errors)
+tqdm
+PIMS
+numpy
+reportlab
+pypdfium2

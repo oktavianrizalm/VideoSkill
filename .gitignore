@@ -1,0 +1,23 @@
+# alat & model (dipasang ulang oleh ./setup.sh)
+.venv/
+models/
+# media pribadi / besar (pindahkan lewat Google Drive)
+bahan/*
+!bahan/_template/
+!bahan/_template/**
+footage/
+work/
+ref/
+music/
+output/*
+!output/pmb-itpln_v1.mp4
+# state lokal HyperFrames
+.hyperframes/
+renders/
+node_modules/
+.DS_Store
+.thumbnails/
+.transcode-cache/
+.waveform-cache/
+__pycache__/
+*.pyc

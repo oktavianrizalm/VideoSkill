@@ -1,0 +1,1438 @@
+#!/usr/bin/env node
+/**
+ * VideoSkill Local Dashboard (0 API Key, 0 External Dependencies)
+ * Control Panel lokal untuk menyiapkan proyek bahan/<nama-project>,
+ * upload drag-and-drop, jalankan transkrip + hapus latar lokal,
+ * koreksi typo transkrip, salin prompt AI, dan putar hasil render.
+ *
+ * Jalankan:
+ *   node scripts/dashboard.mjs
+ * Buka di browser:
+ *   http://localhost:3456
+ */
+
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+const BAHAN_DIR = path.join(ROOT, "bahan");
+const TEMPLATE_DIR = path.join(BAHAN_DIR, "_template");
+const WORK_DIR = path.join(ROOT, "work");
+const OUTPUT_DIR = path.join(ROOT, "output");
+const PROJECTS_DIR = path.join(ROOT, "projects");
+
+const PORT = Number(process.env.PORT || 3456);
+const HOST = "127.0.0.1";
+const VALID_SLOTS = new Set(["video", "foto", "musik", "referensi"]);
+const VALID_LANGS = new Set(["id", "en", "auto"]);
+const VALID_MODELS = new Set(["resnet50", "mobilenetv3"]);
+const VALID_WHISPERS = new Set(["turbo", "small", "base"]);
+const VALID_MODES = new Set(["full", "transcribe", "matte"]);
+const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
+const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+
+function isSafeLocalRequest(req) {
+  const host = String(req.headers.host || "").toLowerCase();
+  if (host && !ALLOWED_HOSTS.has(host)) return false;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    const origin = String(req.headers.origin || "").toLowerCase();
+    if (origin && !ALLOWED_ORIGINS.has(origin)) return false;
+  }
+  return true;
+}
+
+let currentJob = null;
+
+function slugify(name) {
+  return String(name || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function isValidSlug(slug) {
+  return /^[a-z0-9-]+$/.test(slug) && slug !== "_template";
+}
+
+function safeFilename(raw) {
+  const base = path.basename(String(raw || "file")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
+  return base || "upload.bin";
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error("Payload terlalu besar");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  return text ? JSON.parse(text) : {};
+}
+
+async function exists(p) {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function listSlotFiles(dir, slot = "") {
+  if (!(await exists(dir))) return [];
+  const entries = await fsp.readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const e of entries) {
+    if (!e.isFile() || e.name === ".gitkeep" || e.name.startsWith(".")) continue;
+    if (slot === "referensi" && e.name === "links.txt") continue;
+    const st = await fsp.stat(path.join(dir, e.name));
+    files.push({ name: e.name, size: st.size, mtime: st.mtimeMs });
+  }
+  return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function normalizeRefUrl(raw) {
+  let u = String(raw || "").trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  let parsed;
+  try {
+    parsed = new URL(u);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  return parsed.toString();
+}
+
+async function readRefLinks(slug) {
+  const p = path.join(BAHAN_DIR, slug, "referensi", "links.txt");
+  if (!(await exists(p))) return [];
+  const raw = await fsp.readFile(p, "utf8");
+  return raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s));
+}
+
+async function writeRefLinks(slug, links) {
+  const refDir = path.join(BAHAN_DIR, slug, "referensi");
+  const p = path.join(refDir, "links.txt");
+  await fsp.mkdir(refDir, { recursive: true });
+  if (links.length === 0) {
+    if (await exists(p)) await fsp.unlink(p);
+  } else {
+    await fsp.writeFile(p, links.join("\n") + "\n", "utf8");
+  }
+  // Sinkronkan juga ke baris Link Instagram / Reels Referensi di brief.md jika ada
+  const briefPath = path.join(BAHAN_DIR, slug, "brief.md");
+  if (await exists(briefPath)) {
+    const brief = await fsp.readFile(briefPath, "utf8");
+    const replacement =
+      links.length > 0
+        ? `- **Link Instagram / Reels Referensi:** ${links.join(", ")}`
+        : `- **Link Instagram / Reels Referensi:** (tempel URL jika ada, atau taruh file \`.mp4\` di folder \`referensi/\`)`;
+    const updated = brief.replace(
+      /^- \*\*Link Instagram \/ Reels Referensi:\*\*.*$/m,
+      replacement
+    );
+    if (updated !== brief) {
+      await fsp.writeFile(briefPath, updated, "utf8");
+    }
+  }
+}
+
+async function getProjectSummary(slug) {
+  const dir = path.join(BAHAN_DIR, slug);
+  const [video, foto, musik, referensi, refLinks] = await Promise.all([
+    listSlotFiles(path.join(dir, "video"), "video"),
+    listSlotFiles(path.join(dir, "foto"), "foto"),
+    listSlotFiles(path.join(dir, "musik"), "musik"),
+    listSlotFiles(path.join(dir, "referensi"), "referensi"),
+    readRefLinks(slug),
+  ]);
+  const briefPath = path.join(dir, "brief.md");
+  const transcriptPath = path.join(WORK_DIR, `${slug}_transcript.txt`);
+  const alphaPath = path.join(WORK_DIR, `${slug}_alpha.mov`);
+  const matteCheckPath = path.join(WORK_DIR, `${slug}_matte_check.jpg`);
+  const hfDir = path.join(PROJECTS_DIR, slug);
+
+  const [hasBrief, hasTranscript, hasAlpha, hasMatteCheck, hasHfProject] = await Promise.all([
+    exists(briefPath),
+    exists(transcriptPath),
+    exists(alphaPath),
+    exists(matteCheckPath),
+    exists(hfDir),
+  ]);
+
+  return {
+    slug,
+    relDir: `bahan/${slug}`,
+    files: { video, foto, musik, referensi },
+    refLinks,
+    status: {
+      hasVideo: video.length > 0,
+      hasBrief,
+      hasTranscript,
+      hasAlpha,
+      hasMatteCheck,
+      hasHfProject,
+    },
+  };
+}
+
+async function listProjects() {
+  await fsp.mkdir(BAHAN_DIR, { recursive: true });
+  const entries = await fsp.readdir(BAHAN_DIR, { withFileTypes: true });
+  const slugs = entries
+    .filter((e) => e.isDirectory() && isValidSlug(e.name))
+    .map((e) => e.name)
+    .sort();
+  return Promise.all(slugs.map(getProjectSummary));
+}
+
+async function listOutputs() {
+  if (!(await exists(OUTPUT_DIR))) return [];
+  const entries = await fsp.readdir(OUTPUT_DIR, { withFileTypes: true });
+  const out = [];
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.toLowerCase().endsWith(".mp4")) continue;
+    const st = await fsp.stat(path.join(OUTPUT_DIR, e.name));
+    out.push({ name: e.name, size: st.size, mtime: st.mtimeMs });
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+async function copyDirRecursive(src, dest) {
+  await fsp.mkdir(dest, { recursive: true });
+  const entries = await fsp.readdir(src, { withFileTypes: true });
+  for (const e of entries) {
+    const s = path.join(src, e.name);
+    const d = path.join(dest, e.name);
+    if (e.isDirectory()) {
+      await copyDirRecursive(s, d);
+    } else {
+      await fsp.copyFile(s, d);
+    }
+  }
+}
+
+function streamFile(req, res, filePath, contentType) {
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = m && m[1] ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? parseInt(m[2], 10) : stat.size - 1;
+      if (start >= stat.size || end >= stat.size || start > end) {
+        res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": end - start + 1,
+        "Content-Type": contentType,
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, {
+        "Content-Length": stat.size,
+        "Accept-Ranges": "bytes",
+        "Content-Type": contentType,
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(filePath).pipe(res);
+    }
+  });
+}
+
+function startPrepJob({ slug, mode, language, model, whisperModel }) {
+  if (currentJob && currentJob.status === "running") {
+    throw new Error("Masih ada proses lain yang berjalan. Tunggu selesai atau klik Stop.");
+  }
+  const safeMode = VALID_MODES.has(mode) ? mode : "full";
+  const safeLang = VALID_LANGS.has(language) ? language : "id";
+  const safeModel = VALID_MODELS.has(model) ? model : "resnet50";
+  const safeWhisper = VALID_WHISPERS.has(whisperModel) ? whisperModel : "turbo";
+  const isWin = process.platform === "win32";
+  const relDir = path.join("bahan", slug);
+  let cmd, args;
+
+  if (isWin) {
+    cmd = "powershell";
+    args = [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      path.join(ROOT, "scripts", "prep-project.ps1"),
+      relDir,
+      "-Language",
+      safeLang,
+      "-Model",
+      safeModel,
+      "-WhisperModel",
+      safeWhisper,
+    ];
+    if (safeMode === "transcribe") args.push("-SkipMatte");
+    if (safeMode === "matte") args.push("-SkipTranscribe");
+  } else {
+    cmd = "bash";
+    args = [
+      path.join(ROOT, "scripts", "prep-project.sh"),
+      relDir,
+      "--language",
+      safeLang,
+      "--model",
+      safeModel,
+      "--whisper",
+      safeWhisper,
+    ];
+    if (safeMode === "transcribe") args.push("--skip-matte");
+    if (safeMode === "matte") args.push("--skip-transcribe");
+  }
+
+  const job = {
+    id: Date.now().toString(36),
+    slug,
+    mode,
+    status: "running",
+    startedAt: new Date().toISOString(),
+    endedAt: null,
+    exitCode: null,
+    logs: [`$ ${cmd} ${args.join(" ")}\n`],
+    proc: null,
+  };
+
+  const child = spawn(cmd, args, { cwd: ROOT, windowsHide: true });
+  job.proc = child;
+  const pushLog = (chunk) => {
+    const text = chunk.toString("utf8");
+    job.logs.push(text);
+    if (job.logs.length > 400) job.logs.splice(0, job.logs.length - 400);
+  };
+  child.stdout.on("data", pushLog);
+  child.stderr.on("data", pushLog);
+  child.on("close", (code) => {
+    job.exitCode = code;
+    job.status = code === 0 ? "done" : "error";
+    job.endedAt = new Date().toISOString();
+    job.proc = null;
+  });
+  child.on("error", (err) => {
+    job.logs.push(`\nERROR: ${err.message}\n`);
+    job.status = "error";
+    job.endedAt = new Date().toISOString();
+    job.proc = null;
+  });
+
+  currentJob = job;
+  return serializeJob(job);
+}
+
+function serializeJob(job) {
+  if (!job) return null;
+  return {
+    id: job.id,
+    slug: job.slug,
+    mode: job.mode,
+    status: job.status,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    exitCode: job.exitCode,
+    log: job.logs.join(""),
+  };
+}
+
+const HTML = /* html */ `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VideoSkill Studio — Control Panel Lokal</title>
+<style>
+  :root {
+    --bg: #F5F5F2;
+    --surface: #FFFFFF;
+    --surface-soft: #EFEFEA;
+    --ink: #141413;
+    --muted: #666660;
+    --line: #E0E0D8;
+    --accent: #B8FF3B;
+    --accent-ink: #111805;
+    --ok: #15803D;
+    --warn: #B45309;
+    --err: #B91C1C;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 290px 1fr;
+  }
+  aside {
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    background: var(--accent);
+    border: 1.5px solid var(--ink);
+  }
+  .brand h1 {
+    font-size: 16px;
+    margin: 0;
+    letter-spacing: -0.02em;
+  }
+  .brand small {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .new-form {
+    display: flex;
+    gap: 6px;
+  }
+  .new-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 13px;
+    background: var(--bg);
+  }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    color: #fff;
+    padding: 8px 13px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: transform .08s ease, opacity .15s ease;
+  }
+  button:hover { opacity: 0.9; }
+  button:active { transform: scale(0.98); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.accent {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--ink);
+  }
+  button.ghost {
+    background: transparent;
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  button.danger {
+    background: #FEE2E2;
+    color: var(--err);
+    border-color: #FCA5A5;
+  }
+  .section-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-weight: 700;
+    margin: 4px 0 0;
+  }
+  .proj-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .proj-item {
+    text-align: left;
+    background: var(--bg);
+    border: 1px solid transparent;
+    border-radius: 11px;
+    padding: 10px 12px;
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .proj-item.active {
+    background: var(--ink);
+    color: #fff;
+  }
+  .proj-item .name { font-weight: 700; font-size: 13.5px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pill {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .pill.ok { background: #DCFCE7; color: var(--ok); }
+  .proj-item.active .pill { background: rgba(255,255,255,0.14); color: #ddd; }
+  .proj-item.active .pill.ok { background: var(--accent); color: var(--accent-ink); }
+
+  main {
+    padding: 26px 32px 60px;
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .step-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--accent);
+    border: 1.5px solid var(--ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .muted { color: var(--muted); font-size: 13px; }
+  .drop-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .dropzone {
+    border: 1.5px dashed #C7C7BC;
+    border-radius: 12px;
+    padding: 14px;
+    background: var(--bg);
+    transition: border-color .15s, background .15s;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dropzone.dragover {
+    border-color: var(--ink);
+    background: #F0FAD9;
+  }
+  .dropzone h4 { margin: 0; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  .dropzone .hint { font-size: 11.5px; color: var(--muted); }
+  .dropzone input[type=file] { display: none; }
+  .file-list { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+  .file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .file-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-row button {
+    padding: 2px 7px;
+    font-size: 11px;
+    border-radius: 6px;
+  }
+  .ref-link-form {
+    display: flex;
+    gap: 5px;
+    margin-top: 2px;
+  }
+  .ref-link-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .ref-link-form button {
+    padding: 6px 9px;
+    font-size: 11.5px;
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+  .file-row a {
+    color: var(--ink);
+    text-decoration: underline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 210px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.5;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #FAFAF8;
+    color: var(--ink);
+    resize: vertical;
+  }
+  .controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  select, input.text {
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
+    font-size: 13px;
+  }
+  pre.terminal {
+    background: #141413;
+    color: #E5E7EB;
+    padding: 14px;
+    border-radius: 11px;
+    font-size: 12px;
+    line-height: 1.45;
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 12px 0 0;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1.2fr 0.8fr;
+    gap: 16px;
+    margin-top: 14px;
+  }
+  .matte-preview img {
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    display: block;
+  }
+  .prompt-box {
+    background: #141413;
+    color: var(--accent);
+    padding: 14px 16px;
+    border-radius: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .output-grid {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .output-list { display: flex; flex-direction: column; gap: 6px; }
+  .output-btn {
+    text-align: left;
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    padding: 9px 11px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .output-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  video {
+    width: 100%;
+    max-height: 520px;
+    background: #000;
+    border-radius: 12px;
+  }
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    background: var(--ink);
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    transform: translateY(10px);
+    transition: all .2s ease;
+    pointer-events: none;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .empty-state {
+    text-align: center;
+    padding: 64px 20px;
+    color: var(--muted);
+  }
+  @media (max-width: 900px) {
+    body { grid-template-columns: 1fr; }
+    aside { height: auto; position: static; }
+    .two-col, .output-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>VideoSkill Studio</h1>
+        <small>100% Lokal &bull; 0 API Key</small>
+      </div>
+    </div>
+
+    <form class="new-form" id="newProjForm">
+      <input id="newProjInput" placeholder="Nama proyek baru (mis. promo-mei)" required />
+      <button type="submit" class="accent">+ Buat</button>
+    </form>
+
+    <div class="section-label">Proyek di bahan/</div>
+    <div class="proj-list" id="projList"></div>
+
+    <div style="margin-top:auto; font-size:11.5px; color:var(--muted); border-top:1px solid var(--line); padding-top:12px;">
+      Alur kerja:<br/>
+      1. Upload bahan & isi brief<br/>
+      2. Jalankan Prep Lokal<br/>
+      3. Copy prompt ke Antigravity / Claude<br/>
+      4. Cek hasil di Output
+    </div>
+  </aside>
+
+  <main id="main"></main>
+  <div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  projects: [],
+  outputs: [],
+  selectedSlug: null,
+  selectedOutput: null,
+  briefText: "",
+  transcriptText: "",
+  job: null,
+  pollTimer: null,
+};
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function fmtBytes(b) {
+  if (b < 1024) return b + " B";
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB";
+  return (b / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function escHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Permintaan gagal");
+  return data;
+}
+
+async function loadAll(keepSelection = true) {
+  const [pRes, oRes, jRes] = await Promise.all([
+    api("/api/projects"),
+    api("/api/outputs"),
+    api("/api/jobs/current"),
+  ]);
+  state.projects = pRes.projects || [];
+  state.outputs = oRes.outputs || [];
+  state.job = jRes.job || null;
+
+  if (!keepSelection || !state.projects.some(p => p.slug === state.selectedSlug)) {
+    state.selectedSlug = state.projects[0]?.slug || null;
+  }
+  if (!state.selectedOutput && state.outputs.length) {
+    state.selectedOutput = state.outputs[0].name;
+  }
+  renderSidebar();
+  if (state.selectedSlug) {
+    await loadProjectTexts(state.selectedSlug);
+  }
+  renderMain();
+  if (state.job && state.job.status === "running") startPolling();
+}
+
+async function loadProjectTexts(slug) {
+  const [b, t] = await Promise.all([
+    api(\`/api/projects/\${slug}/brief\`),
+    api(\`/api/projects/\${slug}/transcript\`),
+  ]);
+  state.briefText = b.content || "";
+  state.transcriptText = t.content || "";
+}
+
+function renderSidebar() {
+  const list = document.getElementById("projList");
+  if (!state.projects.length) {
+    list.innerHTML = '<div class="muted" style="padding:8px 4px;">Belum ada proyek.<br/>Buat proyek baru di atas.</div>';
+    return;
+  }
+  list.innerHTML = state.projects.map(p => {
+    const active = p.slug === state.selectedSlug ? "active" : "";
+    return \`
+      <button class="proj-item \${active}" onclick="selectProject('\${p.slug}')">
+        <div class="name">\${p.slug}</div>
+        <div class="pills">
+          <span class="pill \${p.status.hasVideo ? 'ok' : ''}">Video</span>
+          <span class="pill \${p.status.hasTranscript ? 'ok' : ''}">Transkrip</span>
+          <span class="pill \${p.status.hasAlpha ? 'ok' : ''}">Matte</span>
+        </div>
+      </button>
+    \`;
+  }).join("");
+}
+
+window.selectProject = async (slug) => {
+  state.selectedSlug = slug;
+  renderSidebar();
+  await loadProjectTexts(slug);
+  renderMain();
+};
+
+function renderMain() {
+  const main = document.getElementById("main");
+  const proj = state.projects.find(p => p.slug === state.selectedSlug);
+  const outputCard = renderOutputCard();
+
+  if (!proj) {
+    main.innerHTML = \`
+      <div class="card empty-state">
+        <h2 style="margin-top:0;color:var(--ink);">Selamat datang di VideoSkill Studio</h2>
+        <p>Buat proyek baru di panel kiri (misal <code>promo-mei</code>) untuk menyalin template <code>bahan/_template/</code> secara otomatis.</p>
+      </div>
+      \${outputCard}
+    \`;
+    return;
+  }
+
+  const slots = [
+    { key: "video", title: "Video Utama", hint: "Footage orang bicara (.mp4/.mov)", accept: "video/*" },
+    { key: "foto", title: "Foto / Logo", hint: "Logo, B-roll, foto produk (.png/.jpg)", accept: "image/*" },
+    { key: "musik", title: "Musik Latar", hint: "Opsional (.mp3/.wav/.m4a)", accept: "audio/*" },
+    { key: "referensi", title: "Video Referensi", hint: "Tempel link IG/Reels atau upload .mp4", accept: "video/*" },
+  ];
+
+  const dropzonesHtml = slots.map(s => {
+    const files = proj.files[s.key] || [];
+    const links = s.key === "referensi" ? (proj.refLinks || []) : [];
+    const linkFormHtml = s.key === "referensi" ? \`
+      <form class="ref-link-form" onsubmit="addRefLink(event, '\${proj.slug}')">
+        <input type="text" id="refLinkInput" placeholder="https://instagram.com/reel/..." />
+        <button type="submit" class="accent">+ Link</button>
+      </form>
+    \` : "";
+    const linksHtml = links.map(url => {
+      const shortUrl = url.replace(/^https?:\\/\\/(www\\.)?/i, "");
+      return \`
+        <div class="file-row">
+          <a href="\${escHtml(url)}" target="_blank" rel="noopener noreferrer" title="\${escHtml(url)}">🔗 \${escHtml(shortUrl)}</a>
+          <button class="ghost" onclick="deleteRefLink('\${proj.slug}',\${JSON.stringify(url)})">×</button>
+        </div>
+      \`;
+    }).join("");
+    const filesHtml = files.map(f => \`
+      <div class="file-row">
+        <span title="\${escHtml(f.name)}">\${escHtml(f.name)} <small class="muted">(\${fmtBytes(f.size)})</small></span>
+        <button class="ghost" onclick="deleteFile('\${proj.slug}','\${s.key}',\${JSON.stringify(f.name)})">×</button>
+      </div>
+    \`).join("");
+    const listHtml = (linksHtml || filesHtml)
+      ? linksHtml + filesHtml
+      : '<div class="hint">Belum ada file' + (s.key === "referensi" ? ' atau link' : '') + '</div>';
+    return \`
+      <div class="dropzone" data-slot="\${s.key}"
+           ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event, '\${proj.slug}', '\${s.key}')">
+        <h4>
+          <span>\${s.title}</span>
+          <button type="button" class="ghost" style="padding:4px 8px;font-size:11.5px;" onclick="this.closest('.dropzone').querySelector('input[type=file]').click()">+ Pilih</button>
+        </h4>
+        <div class="hint">\${s.hint}</div>
+        \${linkFormHtml}
+        <input type="file" accept="\${s.accept}" multiple onchange="onPickFiles(event, '\${proj.slug}', '\${s.key}')" />
+        <div class="file-list">\${listHtml}</div>
+      </div>
+    \`;
+  }).join("");
+
+  const isRunning = state.job && state.job.status === "running";
+  const jobLog = state.job && state.job.slug === proj.slug ? state.job.log : "";
+  const promptText = \`Buatkan video dari bahan/\${proj.slug} pakai /studio-reel\`;
+  const matteImgUrl = proj.status.hasMatteCheck ? \`/api/projects/\${proj.slug}/matte-check?t=\${Date.now()}\` : "";
+
+  main.innerHTML = \`
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2 style="margin:0;letter-spacing:-0.02em;">Proyek: \${proj.slug}</h2>
+        <div class="muted">Folder lokal: <code>bahan/\${proj.slug}/</code></div>
+      </div>
+      <button class="ghost" onclick="loadAll(true)">Muat Ulang Status</button>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <h3 class="step-tag"><span class="step-num">1</span> Bahan Media & Brief</h3>
+        <span class="muted">Drag & drop file ke kotak di bawah</span>
+      </div>
+      <div class="drop-grid">\${dropzonesHtml}</div>
+      <div class="card-head" style="margin-bottom:8px;">
+        <strong style="font-size:13.5px;">brief.md</strong>
+        <button class="accent" onclick="saveBrief('\${proj.slug}')">Simpan Brief</button>
+      </div>
+      <textarea id="briefEditor"></textarea>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3 class="step-tag"><span class="step-num">2</span> Persiapan Bahan Lokal (Transkrip + Hapus BG)</h3>
+        <span class="muted">Jalan 100% di komputer lokal — hemat kuota AI</span>
+      </div>
+      <div class="controls-row">
+        <label class="muted">Bahasa:
+          <select id="optLang">
+            <option value="id" selected>Indonesia (id)</option>
+            <option value="en">Inggris (en)</option>
+            <option value="auto">Otomatis (auto)</option>
+          </select>
+        </label>
+        <label class="muted">Model Hapus BG:
+          <select id="optModel">
+            <option value="resnet50" selected>resnet50 (Rapi)</option>
+            <option value="mobilenetv3">mobilenetv3 (Cepat di CPU)</option>
+          </select>
+        </label>
+        <label class="muted">Whisper:
+          <select id="optWhisper">
+            <option value="turbo" selected>turbo (Akurat)</option>
+            <option value="small">small (Cepat)</option>
+          </select>
+        </label>
+      </div>
+      <div class="controls-row" style="margin-top:12px;">
+        <button class="accent" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','full')">▶ Jalankan Prep Lengkap</button>
+        <button class="ghost" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','transcribe')">Transkrip Saja</button>
+        <button class="ghost" \${isRunning || !proj.status.hasVideo ? 'disabled' : ''} onclick="runPrep('\${proj.slug}','matte')">Hapus BG Saja</button>
+        \${isRunning ? '<button class="danger" onclick="stopJob()">■ Stop Proses</button>' : ''}
+      </div>
+      \${!proj.status.hasVideo ? '<div class="muted" style="margin-top:8px;color:var(--warn);">Upload minimal 1 video utama di Langkah 1 dulu.</div>' : ''}
+      \${jobLog ? \`<pre class="terminal" id="jobLog"></pre>\` : ''}
+
+      <div class="two-col">
+        <div>
+          <div class="card-head" style="margin-bottom:8px;">
+            <strong style="font-size:13.5px;">Editor Koreksi Typo Transkrip (<code>work/\${proj.slug}_transcript.txt</code>)</strong>
+            <button class="ghost" onclick="saveTranscript('\${proj.slug}')" \${proj.status.hasTranscript ? '' : 'disabled'}>Simpan Transkrip</button>
+          </div>
+          <textarea id="transcriptEditor" placeholder="Belum ada transkrip. Jalankan Prep Lengkap atau Transkrip Saja."></textarea>
+        </div>
+        <div class="matte-preview">
+          <strong style="font-size:13.5px;display:block;margin-bottom:8px;">Cek Hasil Hapus Latar</strong>
+          \${matteImgUrl
+            ? \`<img src="\${matteImgUrl}" alt="Cek hasil hapus latar" />\`
+            : '<div class="dropzone" style="text-align:center;padding:36px 12px;"><span class="muted">Belum ada preview hapus latar.<br/>Jalankan Prep untuk melihat hasilnya.</span></div>'}
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3 class="step-tag"><span class="step-num">3</span> Kirim ke AI Agent (Antigravity / Claude Code)</h3>
+        <span class="muted">Cukup tempel 1 baris ini di chat</span>
+      </div>
+      <div class="prompt-box">
+        <span id="promptText">\${promptText}</span>
+        <button class="accent" onclick="copyPrompt()">Salin Prompt untuk AI</button>
+      </div>
+    </section>
+
+    \${outputCard}
+  \`;
+
+  document.getElementById("briefEditor").value = state.briefText;
+  document.getElementById("transcriptEditor").value = state.transcriptText;
+  const logEl = document.getElementById("jobLog");
+  if (logEl) {
+    logEl.textContent = jobLog;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
+function renderOutputCard() {
+  const listHtml = state.outputs.length
+    ? state.outputs.map(o => \`
+        <button class="output-btn \${o.name === state.selectedOutput ? 'active' : ''}" onclick="selectOutput(\${JSON.stringify(o.name)})">
+          \${escHtml(o.name)}<br/><small style="opacity:.75;font-weight:400;">\${fmtBytes(o.size)}</small>
+        </button>
+      \`).join("")
+    : '<div class="muted">Belum ada file MP4 di folder <code>output/</code>.</div>';
+
+  const playerHtml = state.selectedOutput
+    ? \`<video controls playsinline src="/api/outputs/\${encodeURIComponent(state.selectedOutput)}"></video>\`
+    : '<div class="dropzone" style="text-align:center;padding:40px;"><span class="muted">Pilih video di sebelah kiri untuk memutar.</span></div>';
+
+  return \`
+    <section class="card">
+      <div class="card-head">
+        <h3 class="step-tag"><span class="step-num">4</span> Pemutar Hasil Render (<code>output/</code>)</h3>
+        <button class="ghost" onclick="loadAll(true)">Refresh Output</button>
+      </div>
+      <div class="output-grid">
+        <div class="output-list">\${listHtml}</div>
+        <div>\${playerHtml}</div>
+      </div>
+    </section>
+  \`;
+}
+
+window.selectOutput = (name) => {
+  state.selectedOutput = name;
+  renderMain();
+};
+
+document.getElementById("newProjForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("newProjInput");
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    const res = await api("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    input.value = "";
+    state.selectedSlug = res.project.slug;
+    toast("Proyek dibuat: " + res.project.slug);
+    await loadAll(true);
+  } catch (err) {
+    toast("Gagal: " + err.message);
+  }
+});
+
+window.onDragOver = (e) => { e.preventDefault(); e.currentTarget.classList.add("dragover"); };
+window.onDragLeave = (e) => { e.currentTarget.classList.remove("dragover"); };
+window.onDrop = async (e, slug, slot) => {
+  e.preventDefault();
+  e.currentTarget.classList.remove("dragover");
+  if (e.dataTransfer.files?.length) await uploadFiles(slug, slot, e.dataTransfer.files);
+};
+window.onPickFiles = async (e, slug, slot) => {
+  if (e.target.files?.length) await uploadFiles(slug, slot, e.target.files);
+  e.target.value = "";
+};
+
+async function uploadFiles(slug, slot, fileList) {
+  for (const file of fileList) {
+    toast(\`Mengunggah \${file.name}...\`);
+    const r = await fetch(\`/api/projects/\${slug}/upload/\${slot}\`, {
+      method: "POST",
+      headers: { "X-Filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      toast("Upload gagal: " + (d.error || file.name));
+      return;
+    }
+  }
+  toast("Upload selesai!");
+  await loadAll(true);
+}
+
+window.deleteFile = async (slug, slot, filename) => {
+  if (!confirm(\`Hapus file "\${filename}" dari \${slot}/?\`)) return;
+  await api(\`/api/projects/\${slug}/files/\${slot}/\${encodeURIComponent(filename)}\`, { method: "DELETE" });
+  toast("File dihapus");
+  await loadAll(true);
+};
+
+window.addRefLink = async (e, slug) => {
+  e.preventDefault();
+  const inp = document.getElementById("refLinkInput");
+  const url = inp.value.trim();
+  if (!url) return;
+  try {
+    await api(\`/api/projects/\${slug}/ref-links\`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    inp.value = "";
+    toast("Link referensi ditambahkan & disinkronkan ke brief.md");
+    await loadAll(true);
+  } catch (err) {
+    toast("Gagal: " + err.message);
+  }
+};
+
+window.deleteRefLink = async (slug, url) => {
+  try {
+    await api(\`/api/projects/\${slug}/ref-links\`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    toast("Link referensi dihapus");
+    await loadAll(true);
+  } catch (err) {
+    toast("Gagal: " + err.message);
+  }
+};
+
+window.saveBrief = async (slug) => {
+  const content = document.getElementById("briefEditor").value;
+  await api(\`/api/projects/\${slug}/brief\`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  state.briefText = content;
+  toast("brief.md tersimpan!");
+};
+
+window.saveTranscript = async (slug) => {
+  const content = document.getElementById("transcriptEditor").value;
+  await api(\`/api/projects/\${slug}/transcript\`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  state.transcriptText = content;
+  toast("Transkrip tersimpan!");
+};
+
+window.runPrep = async (slug, mode) => {
+  try {
+    const language = document.getElementById("optLang").value;
+    const model = document.getElementById("optModel").value;
+    const whisperModel = document.getElementById("optWhisper").value;
+    const res = await api(\`/api/projects/\${slug}/prep\`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, language, model, whisperModel }),
+    });
+    state.job = res.job;
+    renderMain();
+    startPolling();
+    toast("Proses lokal dimulai...");
+  } catch (err) {
+    toast("Gagal: " + err.message);
+  }
+};
+
+window.stopJob = async () => {
+  await api("/api/jobs/stop", { method: "POST" });
+  toast("Proses dihentikan");
+  await loadAll(true);
+};
+
+function startPolling() {
+  clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(async () => {
+    const res = await api("/api/jobs/current");
+    state.job = res.job;
+    const logEl = document.getElementById("jobLog");
+    if (logEl && state.job) {
+      logEl.textContent = state.job.log;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    if (!state.job || state.job.status !== "running") {
+      clearInterval(state.pollTimer);
+      toast(state.job?.status === "done" ? "Prep lokal selesai!" : "Proses berakhir");
+      await loadAll(true);
+    }
+  }, 1500);
+}
+
+window.copyPrompt = async () => {
+  const txt = document.getElementById("promptText").textContent;
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast("Prompt tersalin! Tempel di Antigravity / Claude Code.");
+  } catch {
+    toast("Salin manual: " + txt);
+  }
+};
+
+loadAll(false);
+</script>
+</body>
+</html>`;
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!isSafeLocalRequest(req)) {
+      return sendJson(res, 403, { error: "Permintaan lintas-origin tidak diizinkan." });
+    }
+    const url = new URL(req.url, `http://${HOST}:${PORT}`);
+    const pathname = url.pathname;
+
+    if (req.method === "GET" && pathname === "/") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(HTML);
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/health") {
+      return sendJson(res, 200, { ok: true, root: ROOT });
+    }
+
+    if (req.method === "GET" && pathname === "/api/projects") {
+      return sendJson(res, 200, { projects: await listProjects() });
+    }
+
+    if (req.method === "POST" && pathname === "/api/projects") {
+      const body = await readJsonBody(req);
+      const slug = slugify(body.name);
+      if (!isValidSlug(slug)) {
+        return sendJson(res, 400, { error: "Nama proyek hanya boleh huruf, angka, spasi, atau tanda minus." });
+      }
+      const dest = path.join(BAHAN_DIR, slug);
+      if (await exists(dest)) {
+        return sendJson(res, 409, { error: `Proyek '${slug}' sudah ada.` });
+      }
+      if (await exists(TEMPLATE_DIR)) {
+        await copyDirRecursive(TEMPLATE_DIR, dest);
+      } else {
+        for (const s of VALID_SLOTS) await fsp.mkdir(path.join(dest, s), { recursive: true });
+        await fsp.writeFile(path.join(dest, "brief.md"), "# Brief Video\n", "utf8");
+      }
+      return sendJson(res, 201, { project: await getProjectSummary(slug) });
+    }
+
+    // Routes scoped to /api/projects/:slug/...
+    const projMatch = pathname.match(/^\/api\/projects\/([a-z0-9-]+)(?:\/(.*))?$/);
+    if (projMatch) {
+      const slug = projMatch[1];
+      const rest = projMatch[2] || "";
+      if (!isValidSlug(slug)) return sendJson(res, 400, { error: "Slug tidak valid" });
+      const projDir = path.join(BAHAN_DIR, slug);
+      if (!(await exists(projDir))) return sendJson(res, 404, { error: "Proyek tidak ditemukan" });
+
+      // Upload raw binary stream: POST /api/projects/:slug/upload/:slot
+      const upMatch = rest.match(/^upload\/([a-z]+)$/);
+      if (req.method === "POST" && upMatch) {
+        const slot = upMatch[1];
+        if (!VALID_SLOTS.has(slot)) return sendJson(res, 400, { error: "Slot tidak valid" });
+        const rawName = decodeURIComponent(String(req.headers["x-filename"] || "upload.bin"));
+        const filename = safeFilename(rawName);
+        const slotDir = path.join(projDir, slot);
+        await fsp.mkdir(slotDir, { recursive: true });
+        const target = path.join(slotDir, filename);
+        await new Promise((resolve, reject) => {
+          const ws = fs.createWriteStream(target);
+          req.pipe(ws);
+          ws.on("finish", resolve);
+          ws.on("error", reject);
+          req.on("error", reject);
+        });
+        return sendJson(res, 200, { ok: true, filename });
+      }
+
+      // Delete file: DELETE /api/projects/:slug/files/:slot/:name
+      const delMatch = rest.match(/^files\/([a-z]+)\/(.+)$/);
+      if (req.method === "DELETE" && delMatch) {
+        const slot = delMatch[1];
+        if (!VALID_SLOTS.has(slot)) return sendJson(res, 400, { error: "Slot tidak valid" });
+        const filename = safeFilename(decodeURIComponent(delMatch[2]));
+        const target = path.join(projDir, slot, filename);
+        if (await exists(target)) await fsp.unlink(target);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // Reference links (Instagram / Reels URL): POST / DELETE /api/projects/:slug/ref-links
+      if (rest === "ref-links") {
+        if (req.method === "POST") {
+          const body = await readJsonBody(req);
+          const cleanUrl = normalizeRefUrl(body.url);
+          if (!cleanUrl) return sendJson(res, 400, { error: "URL tidak valid. Contoh: https://www.instagram.com/reel/..." });
+          const current = await readRefLinks(slug);
+          if (!current.includes(cleanUrl)) {
+            current.push(cleanUrl);
+            await writeRefLinks(slug, current);
+          }
+          return sendJson(res, 200, { ok: true, refLinks: current });
+        }
+        if (req.method === "DELETE") {
+          const body = await readJsonBody(req);
+          const targetUrl = String(body.url || "").trim();
+          const current = await readRefLinks(slug);
+          const next = current.filter((u) => u !== targetUrl);
+          await writeRefLinks(slug, next);
+          return sendJson(res, 200, { ok: true, refLinks: next });
+        }
+      }
+
+      // Brief GET/PUT
+      if (rest === "brief") {
+        const briefPath = path.join(projDir, "brief.md");
+        if (req.method === "GET") {
+          const content = (await exists(briefPath)) ? await fsp.readFile(briefPath, "utf8") : "";
+          return sendJson(res, 200, { content });
+        }
+        if (req.method === "PUT") {
+          const body = await readJsonBody(req);
+          await fsp.writeFile(briefPath, String(body.content || ""), "utf8");
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      // Transcript GET/PUT
+      if (rest === "transcript") {
+        const tPath = path.join(WORK_DIR, `${slug}_transcript.txt`);
+        if (req.method === "GET") {
+          const content = (await exists(tPath)) ? await fsp.readFile(tPath, "utf8") : "";
+          return sendJson(res, 200, { content });
+        }
+        if (req.method === "PUT") {
+          const body = await readJsonBody(req);
+          await fsp.mkdir(WORK_DIR, { recursive: true });
+          await fsp.writeFile(tPath, String(body.content || ""), "utf8");
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      // Matte preview image
+      if (req.method === "GET" && rest === "matte-check") {
+        const imgPath = path.join(WORK_DIR, `${slug}_matte_check.jpg`);
+        return streamFile(req, res, imgPath, "image/jpeg");
+      }
+
+      // Run prep job
+      if (req.method === "POST" && rest === "prep") {
+        const body = await readJsonBody(req);
+        const job = startPrepJob({
+          slug,
+          mode: body.mode || "full",
+          language: body.language || "id",
+          model: body.model || "resnet50",
+          whisperModel: body.whisperModel || "turbo",
+        });
+        return sendJson(res, 200, { job });
+      }
+    }
+
+    if (req.method === "GET" && pathname === "/api/jobs/current") {
+      return sendJson(res, 200, { job: serializeJob(currentJob) });
+    }
+
+    if (req.method === "POST" && pathname === "/api/jobs/stop") {
+      if (currentJob && currentJob.proc) {
+        currentJob.proc.kill();
+        currentJob.status = "stopped";
+        currentJob.endedAt = new Date().toISOString();
+        currentJob.logs.push("\n[Dihentikan oleh pengguna]\n");
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === "GET" && pathname === "/api/outputs") {
+      return sendJson(res, 200, { outputs: await listOutputs() });
+    }
+
+    const outMatch = pathname.match(/^\/api\/outputs\/(.+)$/);
+    if (req.method === "GET" && outMatch) {
+      const filename = safeFilename(decodeURIComponent(outMatch[1]));
+      const filePath = path.join(OUTPUT_DIR, filename);
+      return streamFile(req, res, filePath, "video/mp4");
+    }
+
+    res.writeHead(404);
+    res.end("Not found");
+  } catch (err) {
+    sendJson(res, 500, { error: err.message || "Internal server error" });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`VideoSkill Studio Dashboard berjalan di http://localhost:${PORT}`);
+  console.log(`Workspace: ${ROOT}`);
+  console.log("Tekan Ctrl+C untuk berhenti.");
+});

@@ -1,0 +1,31 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #pf-line {
+      position: absolute; left: 0; top: 330px; width: 100%; text-align: center;
+      font-family: "Inter", sans-serif; font-weight: 300; font-size: 58px; line-height: 1.1;
+      letter-spacing: -0.03em; color: #111111;
+    }
+    #pf-line span { display: inline-block; opacity: 0; }
+    #pf-line .hl { font-weight: 700; background: linear-gradient(#c6f432, #c6f432) no-repeat 0 92% / 0% 18px; }
+  </style>
+  <div id="root" data-composition-id="pmb-front" data-width="1080" data-height="1920">
+    <div id="pf-line">
+      <span id="pf-w1">penerimaan</span>
+      <span id="pf-w2">mahasiswa</span>
+      <span id="pf-w3" class="hl">baru</span>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const at = [0.11, 0.77, 1.29];
+      ["#pf-w1", "#pf-w2", "#pf-w3"].forEach((id, i) => {
+        tl.fromTo(id, { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.26, ease: "power3.out" }, at[i]);
+      });
+      tl.fromTo("#pf-w3", { backgroundSize: "0% 18px" }, { backgroundSize: "100% 18px", duration: 0.3, ease: "power3.out" }, 1.4);
+      tl.to("#pf-line", { opacity: 0, y: -40, duration: 0.18, ease: "power2.in" }, 2.4);
+      window.__timelines["pmb-front"] = tl;
+    })();
+  </script>
+</template>

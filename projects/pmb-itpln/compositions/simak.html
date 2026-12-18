@@ -1,0 +1,45 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #sm-line {
+      position: absolute; left: 0; top: 300px; width: 100%; text-align: center;
+      font-family: "Inter", sans-serif; font-weight: 300; font-size: 84px; line-height: 1.1;
+      letter-spacing: -0.03em; color: #111111; opacity: 0;
+    }
+    #sm-line b { font-weight: 800; background: #c6f432; padding: 0 14px 6px; }
+    .px { position: absolute; width: 34px; height: 34px; background: #c6f432; opacity: 0; }
+    .px.k { background: #111111; width: 16px; height: 16px; }
+  </style>
+  <div id="root" data-composition-id="simak" data-width="1080" data-height="1920">
+    <div id="sm-line">coba <b>simak</b> ini</div>
+    <div id="sm-px" data-layout-ignore>
+      <div class="px" style="left:520px;top:380px"></div>
+      <div class="px k" style="left:540px;top:400px"></div>
+      <div class="px" style="left:530px;top:390px"></div>
+      <div class="px" style="left:520px;top:380px"></div>
+      <div class="px k" style="left:540px;top:400px"></div>
+      <div class="px" style="left:530px;top:390px"></div>
+      <div class="px" style="left:520px;top:380px"></div>
+      <div class="px k" style="left:540px;top:400px"></div>
+      <div class="px" style="left:530px;top:390px"></div>
+      <div class="px" style="left:520px;top:380px"></div>
+      <div class="px k" style="left:540px;top:400px"></div>
+      <div class="px" style="left:530px;top:390px"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#sm-line", { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.28, ease: "power3.out" }, 0.08);
+      // Fixed burst vectors (no randomness): pixels fly out from behind the line.
+      const v = [[-360,-90],[-250,120],[-420,40],[300,-110],[380,90],[220,150],[-120,-170],[140,-180],[-300,200],[420,-20],[60,210],[-460,-140]];
+      document.querySelectorAll("#sm-px .px").forEach((el, i) => {
+        tl.fromTo(el, { opacity: 0, x: 0, y: 0, scale: 0.2, rotation: 0 },
+          { opacity: 1, x: v[i][0], y: v[i][1], scale: 1, rotation: (i % 2 ? 45 : -30), duration: 0.45, ease: "power3.out" }, 0.1 + i * 0.015);
+        tl.to(el, { opacity: 0, scale: 0.4, duration: 0.25, ease: "power2.in" }, 0.75 + i * 0.01);
+      });
+      tl.to("#sm-line", { opacity: 0, y: -50, duration: 0.18, ease: "power2.in" }, 1.02);
+      window.__timelines["simak"] = tl;
+    })();
+  </script>
+</template>

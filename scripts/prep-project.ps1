@@ -220,10 +220,28 @@ if ($MusicFile) {
   $ext = $MusicFile.Extension.ToLower()
   Copy-Item $MusicFile.FullName "$Work\$($Slug)_bgm_full$ext" -Force
   $MusicUsed = $MusicFile.Name
+  $BgmFullPath = "$Work\$($Slug)_bgm_full$ext"
 } elseif (Test-Path "$Root\music\bgm.mp3") {
   Copy-Item "$Root\music\bgm.mp3" "$Work\$($Slug)_bgm_full.mp3" -Force
   $MusicUsed = "music/bgm.mp3 (default)"
+  $BgmFullPath = "$Work\$($Slug)_bgm_full.mp3"
+} else {
+  $BgmFullPath = ""
 }
+
+# Konversi media siap-pakai (person.webm, voice.m4a, person_last.png, bgm.mp3, optimize photos)
+$mediaArgs = @("scripts\prep_media.py", "--footage", $Footage, "--project-dir", $Proj)
+if ($BgMode -eq "keep-original") {
+  $mediaArgs += "--keep-original"
+} elseif (Test-Path "$Work\$($Slug)_alpha.mov") {
+  $mediaArgs += @("--alpha", "$Work\$($Slug)_alpha.mov")
+}
+if ($BgmFullPath) {
+  $mediaArgs += @("--bgm", $BgmFullPath)
+}
+& $Py @mediaArgs
+if ($LASTEXITCODE -ne 0) { Warn "Sebagian konversi media gagal; AI tetap bisa melanjutkan." }
+$MediaReady = (Test-Path "$Proj\assets\voice.m4a") -and (($BgMode -eq "keep-original") -or (Test-Path "$Proj\assets\person.webm"))
 
 # Daftar video referensi lokal di bahan/<project>/referensi/
 $RefDir = Join-Path $ResolvedDir "referensi"
@@ -250,10 +268,12 @@ $PrepInfo = [ordered]@{
   music         = $MusicUsed
   references    = $RefFiles
   transcriptTxt = "work/$($Slug)_transcript.txt"
+  transcriptSummary = "work/$($Slug)_summary.txt"
   transcriptJson= "work/$($Slug).json"
   alphaMov      = "work/$($Slug)_alpha.mov"
   matteCheck    = "work/$($Slug)_matte_check.jpg"
   hyperframesDir= "projects/$Slug"
+  mediaReady    = $MediaReady
   preparedAt    = (Get-Date).ToString("o")
 }
 $PrepInfo | ConvertTo-Json -Depth 4 | Set-Content "$Work\$($Slug)_prep.json" -Encoding UTF8

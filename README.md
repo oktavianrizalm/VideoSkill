@@ -20,8 +20,14 @@ flowchart LR
 ```
 
 Inti desain workflow ini adalah **memisahkan pekerjaan mekanis dari pekerjaan kreatif**:
-1. **Lokal (Gratis & Cepat):** Menyiapkan struktur folder proyek, membaca durasi/resolusi video (`ffprobe`), membuat transkrip per kata (`whisper`), menghapus latar belakang orang (`RobustVideoMatting`), dan menyalin aset pendukung.
-2. **AI Agent (Kreatif):** Membaca `brief.md`, transkrip yang sudah dikoreksi, video tanpa latar, foto/logo, musik, dan referensi gaya (link Instagram atau video `.mp4`), lalu menyusun `SPEC.md`, membangun animasi HyperFrames, mengecek *safe zone* Reels, dan menyajikan preview.
+1. **Lokal (0 Kuota AI):** Menyiapkan struktur folder proyek, membaca durasi/resolusi video (`ffprobe`), membuat transkrip per kata (`whisper`) + ringkasan kalimat (`_summary.txt`), menghapus latar belakang orang (`RobustVideoMatting`), mengonversi aset siap-pakai (`person.webm` dengan *auto-crop* subjek, `voice.m4a`, `person_last.png`, `bgm.mp3`), dan mengoptimalkan ukuran foto.
+2. **AI Agent (Kreatif):** Membaca `brief.md` dan ringkasan transkrip, lalu menyusun `SPEC.md` dan `beats.json` (yang di-generate ke scene HyperFrames oleh `scripts/build-scenes.mjs` dengan resolusi timestamp kata otomatis), mengecek *safe zone* Reels, dan menyajikan preview.
+
+### Efisiensi Token: Full AI Agent vs Dashboard
+
+![Perbandingan Penggunaan Token](docs/token-comparison.png)
+
+Karena pekerjaan mekanis (transkrip, hapus background, konversi media, resize foto, dan *scaffolding* scene lewat `beats.json`) dikerjakan 100% di komputer lokal, penggunaan token AI Agent berkurang hingga **~77–80%** dibanding meminta AI mengerjakan semuanya dari nol tanpa dashboard.
 
 ---
 
@@ -89,17 +95,18 @@ Buka **`http://localhost:3456`** di browser, lalu ikuti 4 langkah di layar:
 #### Langkah 2 — Jalankan Persiapan Lokal (Transkrip + Hapus BG)
 1. Pilih bahasa transkrip (`id` / `en` / `auto`), model hapus latar (`resnet50` untuk hasil paling rapi, `mobilenetv3` lebih cepat di CPU), dan model Whisper (`turbo` / `small`).
 2. Klik **`▶ Jalankan Prep Lengkap`** (atau jalankan terpisah: *Transkrip Saja* / *Hapus BG Saja*).
-3. Pantau log proses secara langsung. Setelah selesai:
+3. Pantau log proses secara langsung. Setelah selesai (otomatis menghasilkan transkrip, ringkasan kalimat, hasil hapus latar, dan aset media siap-pakai di `projects/<nama-project>/assets/`):
    - Periksa hasil potongan latar pada gambar **Cek Hasil Hapus Latar**.
    - Perbaiki typo nama brand atau istilah khusus di **Editor Koreksi Typo Transkrip**, lalu klik **`Simpan Transkrip`**.
 
 #### Langkah 3 — Kirim ke AI Agent (1 Baris Prompt)
-1. Klik tombol **`Salin Prompt untuk AI`** di panel Langkah 3:
+1. Tombol **`Salin Prompt untuk AI`** akan otomatis aktif setelah proses Langkah 2 selesai. Klik untuk menyalin:
    ```text
    Buatkan video dari bahan/<nama-project> pakai /studio-reel
    ```
 2. Tempel di chat **Antigravity** atau **Claude Code** yang membuka folder repo ini.
-3. AI Agent akan otomatis membaca `brief.md`, transkrip yang sudah dikoreksi, video tanpa latar, `foto/`, `musik/`, serta referensi gaya (`referensi/links.txt` / `.mp4`), lalu membuat `SPEC.md`, menyusun scene HyperFrames, mengecek *safe zone* Reels, dan memberikan tautan preview.
+3. AI Agent akan otomatis membaca `brief.md` dan ringkasan transkrip, menyusun `SPEC.md` + `beats.json` (lalu men-generate scene HyperFrames lewat `scripts/build-scenes.mjs`), mengecek *safe zone* Reels, dan memberikan tautan preview.
+4. Setelah proyek HyperFrames selesai dibuat, tombol **`▶ Buka Preview Studio`** akan muncul di Langkah 3 untuk langsung membuka preview di port `3002`.
 
 #### Langkah 4 — Revisi & Render Final
 1. Minta revisi langsung lewat chat biasa (ganti warna, posisi teks, durasi, penempatan foto/logo, dll.).
@@ -154,6 +161,8 @@ Jika lebih nyaman tanpa browser:
 | `bahan/_template/` | Template proyek standar (`video/`, `foto/`, `musik/`, `referensi/`, `brief.md`) |
 | `scripts/dashboard.mjs` | Control Panel lokal berbasis browser (`http://localhost:3456`, 0 API key) |
 | `scripts/prep-project.ps1`, `prep-project.sh` | Script 1-perintah persiapan bahan lokal (Windows & Mac) |
+| `scripts/prep_media.py` | Auto-crop subjek, konversi `person.webm`, `voice.m4a`, `bgm.mp3`, & optimasi foto |
+| `scripts/build-scenes.mjs` | Generator scene HyperFrames dari `beats.json` + resolusi timestamp kata otomatis |
 | `scripts/matte.py`, `scripts/transcribe.py` | Engine hapus latar (*RobustVideoMatting*) & transkrip per kata (*Whisper*) |
 | `scripts/render.ps1` | Render proyek HyperFrames + normalisasi audio ke `-14 LUFS` |
 | `.agents/skills/studio-reel/` | Skill `/studio-reel`: aturan gaya, katalog scene, & alur kerja AI |
@@ -163,6 +172,7 @@ Jika lebih nyaman tanpa browser:
 | `projects/pmb-itpln/` | Contoh proyek reel lengkap (sumber scene yang bisa dipakai ulang) |
 | `output/pmb-itpln_v1.mp4` | Video contoh hasil render |
 | `docs/dashboard-preview.png` | Screenshot tampilan VideoSkill Studio Dashboard |
+| `docs/token-comparison.png` | Grafik perbandingan penggunaan token Full AI Agent vs Dashboard |
 
 > **Privasi Media (`.gitignore`):** Folder `.venv/`, `models/`, semua proyek di `bahan/*` (kecuali `bahan/_template/`), `work/`, `footage/`, `music/`, `ref/`, dan `output/*` (kecuali video contoh) **tidak akan ikut ter-push ke GitHub**.
 

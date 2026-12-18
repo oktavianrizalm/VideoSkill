@@ -83,9 +83,9 @@ Jika user meminta misalnya `"Buatkan video dari bahan/<nama-project> pakai /stud
    - `musik/`: lagu latar proyek (prioritaskan ini dibanding `music/` global).
    - `referensi/`: video contoh gaya lokal `.mp4` dan/atau `links.txt` berisi link Instagram/Reels referensi (gunakan `.mp4` lokal jika link Instagram meminta login).
 2. **Cek apakah prep lokal sudah dijalankan** (`work/<slug>_prep.json`, `work/<slug>_transcript.txt`, `work/<slug>_alpha.mov`, `projects/<slug>/`):
-   - **Jika sudah ada:** JANGAN ulangi `transcribe.py` atau `matte.py` agar hemat waktu & kuota AI. Utamakan teks di `work/<slug>_transcript.txt` (karena user mungkin sudah mengoreksi typo di sana) sambil memakai timestamp per kata (`kata@detik` / `work/<slug>.json`). Cek `work/<slug>_matte_check.jpg` untuk memverifikasi hasil hapus latar.
+   - **Jika sudah ada:** JANGAN ulangi `transcribe.py` atau `matte.py` agar hemat waktu & kuota AI. Baca `work/<slug>_summary.txt` (ringkasan kalimat hemat token) atau `work/<slug>_transcript.txt` (jika user mengoreksi typo di sana). Jika `mediaReady: true` di `_prep.json`, `person.webm`, `voice.m4a`, `person_last.png`, `bgm.mp3`, dan foto yang sudah di-resize sudah siap di `projects/<slug>/assets/` (tidak perlu konversi ulang). Cek `work/<slug>_matte_check.jpg` untuk memverifikasi hasil hapus latar.
    - **Jika belum ada:** jalankan `powershell -ExecutionPolicy Bypass -File scripts/prep-project.ps1 bahan/<nama-project>` (Windows) atau `./scripts/prep-project.sh bahan/<nama-project>` (Mac).
-3. Lanjutkan ke langkah 4–7 di bawah: konversi media (`person.webm`, `voice.m4a`, `person_last.png`), tulis `SPEC.md`, buat scene HyperFrames (masukkan aset `foto/` sesuai `brief.md`), tambahkan musik, cek safe zone + snapshot, lalu kirim link preview ke user.
+3. **Buat scene cepat & hemat token:** tulis `projects/<slug>/beats.json` (daftar beat dengan `start`, `end`, `backWord`, `slam`, `line`, `photo`, `chips`, `atWord`/`at`, `burst`, `igHandle`) lalu jalankan `node scripts/build-scenes.mjs <slug>` untuk men-generate seluruh `compositions/*.html` + `index.html` dengan resolusi timestamp kata otomatis dari `work/<slug>.json`. Setelah itu jalankan `check --json --safe-zone reels`, `snapshot`, dan preview.
 
 ### Alur manual / legacy (`footage/<slug>.mp4`)
 

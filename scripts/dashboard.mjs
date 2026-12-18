@@ -1103,7 +1103,10 @@ function renderMain() {
       </div>
       <div class="prompt-box" style="\${isStep2Ready ? '' : 'opacity:0.55;'}">
         <span id="promptText">\${promptText}</span>
-        <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
+          \${proj.status.hasHfProject ? \`<button class="ghost" onclick="openHfPreview('\${proj.slug}')">▶ Buka Preview Studio</button>\` : ''}
+        </div>
       </div>
       \${!isStep2Ready ? \`<div class="muted" style="margin-top:8px;color:var(--warn);">\${isRunning ? 'Menunggu proses di Langkah 2 selesai...' : 'Selesaikan proses di Langkah 2 (Transkrip &amp; Hapus BG) dulu sebelum menyalin prompt.'}</div>\` : ''}
     </section>
@@ -1150,6 +1153,16 @@ function renderOutputCard() {
 window.selectOutput = (name) => {
   state.selectedOutput = name;
   renderMain();
+};
+
+window.openHfPreview = async (slug) => {
+  toast("Menyiapkan Preview Studio...");
+  try {
+    const res = await api(\`/api/projects/\${slug}/preview\`, { method: "POST" });
+    if (res.url) window.open(res.url, "_blank");
+  } catch (err) {
+    toast("Gagal membuka preview: " + err.message);
+  }
 };
 
 document.getElementById("newProjForm").addEventListener("submit", async (e) => {
@@ -1531,6 +1544,37 @@ const server = http.createServer(async (req, res) => {
           keepBelow: body.keepBelow || "",
         });
         return sendJson(res, 200, { job });
+      }
+
+      // Start HyperFrames preview server directly from dashboard
+      if (req.method === "POST" && rest === "preview") {
+        const hfDir = path.join(PROJECTS_DIR, slug);
+        if (!fs.existsSync(path.join(hfDir, "index.html"))) {
+          return sendJson(res, 400, { error: "Proyek HyperFrames belum dibuat." });
+        }
+        const home = process.env.USERPROFILE || process.env.HOME || "";
+        const cliCandidates = [
+          path.join(home, ".claude", "skills", "hyperframes", "scripts", "plugin-cli.mjs"),
+          path.join(home, ".gemini", "config", "skills", "hyperframes", "scripts", "plugin-cli.mjs"),
+        ];
+        const cli = cliCandidates.find((p) => fs.existsSync(p));
+        if (!cli) {
+          return sendJson(res, 404, { error: "HyperFrames CLI tidak ditemukan." });
+        }
+        if (globalThis.__hfPreviewProc && globalThis.__hfPreviewSlug !== slug) {
+          try { globalThis.__hfPreviewProc.kill(); } catch {}
+          globalThis.__hfPreviewProc = null;
+        }
+        if (!globalThis.__hfPreviewProc || globalThis.__hfPreviewProc.killed) {
+          globalThis.__hfPreviewSlug = slug;
+          globalThis.__hfPreviewProc = spawn(
+            process.execPath,
+            [cli, "preview", "--foreground", "--no-open", "--port", "3002"],
+            { cwd: hfDir, stdio: "ignore", detached: false }
+          );
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        return sendJson(res, 200, { ok: true, url: `http://localhost:3002/#project/${slug}` });
       }
     }
 

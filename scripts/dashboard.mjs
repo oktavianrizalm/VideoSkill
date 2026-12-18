@@ -792,41 +792,6 @@ const HTML = /* html */ `<!DOCTYPE html>
   @media (max-width: 900px) {
     .pref-grid, .basic-grid-top, .basic-grid-bottom { grid-template-columns: 1fr; }
   }
-  .editor-panel {
-    margin-top: 14px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 16px;
-    background: var(--bg);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .tab-btn {
-    background: var(--surface);
-    color: var(--ink);
-    border: 1px solid var(--line);
-    padding: 6px 12px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-  .tab-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
-  .beat-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
-  .beat-row {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 10px 12px;
-    display: grid;
-    grid-template-columns: 0.7fr 1.2fr 1.2fr 0.6fr 0.6fr 0.9fr auto;
-    gap: 8px;
-    align-items: end;
-  }
-  @media (max-width: 980px) {
-    .beat-row { grid-template-columns: 1fr 1fr; }
-  }
   textarea {
     width: 100%;
     min-height: 210px;
@@ -984,11 +949,6 @@ const state = {
   transcriptText: "",
   briefAppliedBySlug: {},
   briefSavedBySlug: {},
-  editorData: null,
-  editorTab: "beats",
-  editorFile: "",
-  editorFileText: "",
-  editorOpen: false,
   job: null,
   pollTimer: null,
 };
@@ -1327,12 +1287,11 @@ function renderMain() {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
           \${proj.status.hasHfProject ? \`<button class="ghost" style="background:#262932;color:#ffffff;border-color:#525866;" onclick="openHfPreview('\${proj.slug}')">▶ Buka Preview Studio</button>\` : ''}
-          \${proj.status.hasHfProject ? \`<button class="ghost" style="background:#262932;color:#B8FF3B;border-color:#525866;" onclick="toggleSceneEditor('\${proj.slug}')">\${state.editorOpen ? 'Tutup Editor Studio' : '✎ Edit Scene & Teks'}</button>\` : ''}
           \${proj.status.hasHfProject ? \`<button class="ghost" \${isRunning ? 'disabled' : ''} style="background:#262932;color:#ffffff;border-color:#525866;" onclick="runRender('\${proj.slug}')">🎬 Render Final (MP4)</button>\` : ''}
         </div>
       </div>
       \${!isStep2Ready ? \`<div class="muted" style="margin-top:8px;color:var(--warn);">\${isRunning ? 'Menunggu proses di Langkah 2 selesai...' : 'Selesaikan proses di Langkah 2 (Transkrip &amp; Hapus BG) dulu sebelum menyalin prompt.'}</div>\` : ''}
-      \${proj.status.hasHfProject && state.editorOpen ? renderSceneEditorPanel(proj.slug) : ''}
+      \${proj.status.hasHfProject ? '<div class="muted" style="margin-top:8px;">Tips: Di <strong>Preview Studio</strong> (<code>localhost:3002</code>), Anda bisa langsung klik elemen di canvas, edit teks/posisi di panel kanan (Design/Layers/Code), geser durasi di Timeline, lalu klik <strong>Render Final (MP4)</strong> atau <strong>Export</strong>.</div>' : ''}
       \${state.job && state.job.slug === proj.slug && state.job.mode === 'render' && jobLog ? \`<pre class="terminal" id="renderLog" style="margin-top:12px;">\${escHtml(jobLog)}</pre>\` : ''}
     </section>
 
@@ -2184,7 +2143,7 @@ const server = http.createServer(async (req, res) => {
 
       // Read/write individual file inside projects/<slug>/
       if (rest === "hf-file") {
-        const relName = u.searchParams.get("name") || "";
+        const relName = url.searchParams.get("name") || "";
         const target = safeHfFilePath(slug, relName);
         if (req.method === "GET") {
           if (!(await exists(target))) return sendJson(res, 404, { error: "File tidak ditemukan" });

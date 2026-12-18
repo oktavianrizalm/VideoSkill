@@ -78,7 +78,13 @@ Buka **`http://localhost:3456`** di browser, lalu ikuti 4 langkah di layar:
    - **Foto / Logo (`foto/`)** — foto pendukung, B-roll, atau logo (`.png` / `.jpg` / `.webp`).
    - **Musik Latar (`musik/`)** — lagu latar opsional (`.mp3` / `.wav` / `.m4a`).
    - **Video Referensi (`referensi/`)** — tempel **link Instagram / Reels** lewat input **`+ Link`** (otomatis tersimpan ke `referensi/links.txt` & tersinkron ke `brief.md`), dan/atau upload file `.mp4` cadangan jika link IG membutuhkan login.
-3. Lengkapi **`brief.md`** di bawahnya (rasio `9:16` / `16:9`, warna brand, teks wajib, dan CTA penutup), lalu klik **`Simpan Brief`**.
+3. Atur **Preferensi Latar Belakang & Catatan Tambahan** (sangat berguna untuk footage narasumber yang sedang duduk di kursi/sofa agar tidak terlihat melayang):
+   - **`remove-all`** *(default)* — hapus latar penuh (cocok untuk posisi berdiri atau setengah badan).
+   - **`keep-lower`** — pertahankan kursi/sofa bagian bawah dan hapus tembok bagian atas saja (atur **Batas Kursi (%)**, misal `62%` dari atas frame).
+   - **`keep-original`** — jangan hapus latar (ruangan & kursi asli tetap utuh 100%, proses prep juga lebih cepat).
+   - **`waist-up`** — hapus latar penuh + arahan ke AI agar meng-crop setengah badan ke atas.
+   - Tambahkan **Preferensi Tambahan** jika ada arahan khusus, lalu klik **`Terapkan`**.
+4. Lengkapi **`brief.md`** di bawahnya (rasio `9:16` / `16:9`, warna brand, teks wajib, dan CTA penutup), lalu klik **`Simpan Brief`**.
 
 #### Langkah 2 — Jalankan Persiapan Lokal (Transkrip + Hapus BG)
 1. Pilih bahasa transkrip (`id` / `en` / `auto`), model hapus latar (`resnet50` untuk hasil paling rapi, `mobilenetv3` lebih cepat di CPU), dan model Whisper (`turbo` / `small`).
@@ -117,11 +123,18 @@ Jika lebih nyaman tanpa browser:
 
 2. **Jalankan persiapan lokal:**
    ```powershell
-   # Windows
+   # Windows (default hapus latar penuh, atau otomatis mengikuti Mode Latar Belakang di brief.md)
    .\scripts\prep-project.ps1 bahan\promo-mei
+
+   # Contoh: pertahankan kursi/sofa di bawah 62% frame, hapus tembok atas saja
+   .\scripts\prep-project.ps1 bahan\promo-mei -BgMode keep-lower -KeepBelow 62
+
+   # Contoh: jangan hapus latar asli (ruangan & kursi tetap utuh)
+   .\scripts\prep-project.ps1 bahan\promo-mei -BgMode keep-original
 
    # Mac
    ./scripts/prep-project.sh bahan/promo-mei
+   ./scripts/prep-project.sh bahan/promo-mei --bg-mode keep-lower --keep-below 62
    ```
    Koreksi typo (jika ada) di `work/promo-mei_transcript.txt` dan cek `work/promo-mei_matte_check.jpg`.
 

@@ -17,6 +17,8 @@ param(
   [string]$Language = "",
   [ValidateSet("resnet50", "mobilenetv3")][string]$Model = "resnet50",
   [ValidateSet("turbo", "small", "base")][string]$WhisperModel = "turbo",
+  [ValidateSet("", "remove-all", "keep-lower", "keep-original", "waist-up")][string]$BgMode = "",
+  [double]$KeepBelow = 0,
   [double]$Downsample = 0.25,
   [switch]$SkipTranscribe,
   [switch]$SkipMatte
@@ -55,15 +57,37 @@ if (-not (Test-Path $Py)) {
   Fail "Virtualenv Python tidak ditemukan di $Py. Jalankan setup.ps1 terlebih dahulu."
 }
 
-# Baca bahasa dari brief.md jika -Language tidak diberikan
+# Baca bahasa & preferensi latar dari brief.md jika tidak diberikan lewat parameter
 $BriefPath = Join-Path $ResolvedDir "brief.md"
+$briefRaw = if (Test-Path $BriefPath) { Get-Content $BriefPath -Raw -Encoding UTF8 } else { "" }
 if ([string]::IsNullOrWhiteSpace($Language)) {
   $Language = "id"
-  if (Test-Path $BriefPath) {
-    $briefRaw = Get-Content $BriefPath -Raw -Encoding UTF8
+  if ($briefRaw) {
     $mLang = [regex]::Match($briefRaw, 'Bahasa Transkrip:\*\*\s*`?([a-zA-Z]+)`?')
     if ($mLang.Success) { $Language = $mLang.Groups[1].Value.ToLower() }
   }
+}
+if ([string]::IsNullOrWhiteSpace($BgMode)) {
+  $BgMode = "remove-all"
+  if ($briefRaw) {
+    $mBg = [regex]::Match($briefRaw, 'Mode Latar Belakang:\*\*\s*`?([a-z-]+)`?')
+    if ($mBg.Success -and @("remove-all", "keep-lower", "keep-original", "waist-up") -contains $mBg.Groups[1].Value.ToLower()) {
+      $BgMode = $mBg.Groups[1].Value.ToLower()
+    }
+  }
+}
+if ($KeepBelow -le 0) {
+  $KeepBelow = 0.62
+  if ($briefRaw) {
+    $mKb = [regex]::Match($briefRaw, 'Batas Pertahankan Bawah \(%\):\*\*\s*`?([0-9.]+)`?')
+    if ($mKb.Success) {
+      $val = [double]$mKb.Groups[1].Value
+      if ($val -gt 1) { $val = $val / 100.0 }
+      if ($val -gt 0.05 -and $val -lt 0.98) { $KeepBelow = $val }
+    }
+  }
+} elseif ($KeepBelow -gt 1) {
+  $KeepBelow = $KeepBelow / 100.0
 }
 
 # Cari footage utama di video/
@@ -87,6 +111,7 @@ Write-Host "  Folder   : $ResolvedDir"
 Write-Host "  Slug     : $Slug"
 Write-Host "  Footage  : $($FootageFile.Name)"
 Write-Host "  Bahasa   : $Language"
+Write-Host "  Latar    : $BgMode$(if ($BgMode -eq 'keep-lower') { " (pertahankan bawah mulai $([math]::Round($KeepBelow*100))%)" })"
 & ffprobe -v error -show_entries stream=codec_type,width,height,r_frame_rate:format=duration -of compact $Footage
 $durStr = (& ffprobe -v error -show_entries format=duration -of csv=p=0 $Footage).Trim()
 $dur = [double]$durStr
@@ -106,20 +131,39 @@ if (-not $SkipTranscribe) {
 }
 
 if (-not $SkipMatte) {
-  Step "2/4 Hapus latar (RVM $Model, downsample $Downsample) - biarkan jendela terbuka"
-  & $Py scripts\matte.py $Footage "$Work\$($Slug)_alpha.mov" --model $Model --downsample $Downsample
-  if ($LASTEXITCODE -ne 0) { Fail "Hapus latar gagal. Periksa pesan error di atas." }
+  if ($BgMode -eq "keep-original") {
+    Step "2/4 Mode latar 'keep-original' - melewati hapus latar (ruangan & kursi asli dipertahankan)"
+    Step "3/4 Gambar cek latar (video asli)"
+    $t1 = [math]::Min(5.0, [math]::Max(0.2, [math]::Round($dur * 0.25, 2)))
+    $mid = [math]::Max(0.5, [math]::Round($dur / 2.0, 2))
+    & ffmpeg -v error -y -ss $t1 -i $Footage -vf "scale=540:-2" -frames:v 1 "$Work\$($Slug)_check_a.png"
+    & ffmpeg -v error -y -ss $mid -i $Footage -vf "scale=540:-2" -frames:v 1 "$Work\$($Slug)_check_b.png"
+    if ((Test-Path "$Work\$($Slug)_check_a.png") -and (Test-Path "$Work\$($Slug)_check_b.png")) {
+      & ffmpeg -v error -y -i "$Work\$($Slug)_check_a.png" -i "$Work\$($Slug)_check_b.png" -filter_complex "hstack" "$Work\$($Slug)_matte_check.jpg"
+    }
+    Remove-Item "$Work\$($Slug)_check_a.png", "$Work\$($Slug)_check_b.png" -ErrorAction SilentlyContinue
+  } else {
+    $matteArgs = @("scripts\matte.py", $Footage, "$Work\$($Slug)_alpha.mov", "--model", $Model, "--downsample", "$Downsample")
+    if ($BgMode -eq "keep-lower") {
+      $matteArgs += @("--keep-below", ([string]$KeepBelow).Replace(",", "."))
+      Step "2/4 Hapus tembok atas saja (RVM $Model, pertahankan bawah mulai $([math]::Round($KeepBelow*100))%)"
+    } else {
+      Step "2/4 Hapus latar (RVM $Model, downsample $Downsample) - biarkan jendela terbuka"
+    }
+    & $Py @matteArgs
+    if ($LASTEXITCODE -ne 0) { Fail "Hapus latar gagal. Periksa pesan error di atas." }
 
-  Step "3/4 Gambar cek hapus latar"
-  $t1 = [math]::Min(5.0, [math]::Max(0.2, [math]::Round($dur * 0.25, 2)))
-  $mid = [math]::Max(0.5, [math]::Round($dur / 2.0, 2))
-  $fc = "color=c=0xF5F5F2:s=$($wh):r=24[bg];[bg][0:v]overlay=shortest=1:format=auto,scale=540:-2[o]"
-  & ffmpeg -v error -y -ss $t1 -i "$Work\$($Slug)_alpha.mov" -filter_complex $fc -map "[o]" -frames:v 1 "$Work\$($Slug)_check_a.png"
-  & ffmpeg -v error -y -ss $mid -i "$Work\$($Slug)_alpha.mov" -filter_complex $fc -map "[o]" -frames:v 1 "$Work\$($Slug)_check_b.png"
-  if ((Test-Path "$Work\$($Slug)_check_a.png") -and (Test-Path "$Work\$($Slug)_check_b.png")) {
-    & ffmpeg -v error -y -i "$Work\$($Slug)_check_a.png" -i "$Work\$($Slug)_check_b.png" -filter_complex "hstack" "$Work\$($Slug)_matte_check.jpg"
+    Step "3/4 Gambar cek hapus latar"
+    $t1 = [math]::Min(5.0, [math]::Max(0.2, [math]::Round($dur * 0.25, 2)))
+    $mid = [math]::Max(0.5, [math]::Round($dur / 2.0, 2))
+    $fc = "color=c=0xF5F5F2:s=$($wh):r=24[bg];[bg][0:v]overlay=shortest=1:format=auto,scale=540:-2[o]"
+    & ffmpeg -v error -y -ss $t1 -i "$Work\$($Slug)_alpha.mov" -filter_complex $fc -map "[o]" -frames:v 1 "$Work\$($Slug)_check_a.png"
+    & ffmpeg -v error -y -ss $mid -i "$Work\$($Slug)_alpha.mov" -filter_complex $fc -map "[o]" -frames:v 1 "$Work\$($Slug)_check_b.png"
+    if ((Test-Path "$Work\$($Slug)_check_a.png") -and (Test-Path "$Work\$($Slug)_check_b.png")) {
+      & ffmpeg -v error -y -i "$Work\$($Slug)_check_a.png" -i "$Work\$($Slug)_check_b.png" -filter_complex "hstack" "$Work\$($Slug)_matte_check.jpg"
+    }
+    Remove-Item "$Work\$($Slug)_check_a.png", "$Work\$($Slug)_check_b.png" -ErrorAction SilentlyContinue
   }
-  Remove-Item "$Work\$($Slug)_check_a.png", "$Work\$($Slug)_check_b.png" -ErrorAction SilentlyContinue
 } else {
   Step "2/4 & 3/4 Hapus latar dilewati (-SkipMatte)"
 }
@@ -199,6 +243,8 @@ $PrepInfo = [ordered]@{
   height        = $height
   duration      = [math]::Round($dur, 3)
   language      = $Language
+  bgMode        = $BgMode
+  keepBelow     = $KeepBelow
   briefExists   = (Test-Path $BriefPath)
   photos        = $CopiedPhotos
   music         = $MusicUsed

@@ -11,6 +11,9 @@ ref/
 music/
 output/*
 !output/pmb-itpln_v1.mp4
+projects/*
+!projects/pmb-itpln/
+!projects/pmb-itpln/**
 # state lokal HyperFrames
 .hyperframes/
 renders/

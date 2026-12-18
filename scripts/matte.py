@@ -31,6 +31,12 @@ def main():
     p.add_argument("--model", default="resnet50", choices=["resnet50", "mobilenetv3"])
     p.add_argument("--downsample", type=float, default=0.25)
     p.add_argument("--chunk", type=int, default=4)
+    p.add_argument(
+        "--keep-below",
+        type=float,
+        default=0.0,
+        help="Pertahankan latar asli di bawah batas persentase tinggi frame (0.0-1.0, mis. 0.62 untuk pertahankan sofa/kursi dan hapus tembok atas saja).",
+    )
     a = p.parse_args()
 
     # NVIDIA (Windows/Linux) -> Apple GPU (Mac) -> CPU (lambat, tapi jalan)
@@ -59,11 +65,29 @@ def main():
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
          "stream=r_frame_rate", "-of", "csv=p=0", a.input],
         capture_output=True, text=True).stdout.strip() or "30"
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", fps,
-         "-i", os.path.join(tmp_dir, "%04d.png"),
-         "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", a.output],
-        check=True)
+    if 0.05 < a.keep_below < 0.98:
+        # Pertahankan bagian bawah video asli (mis. sofa/kursi) tetap opaque,
+        # sementara bagian atas tetap memakai alpha RVM (tembok atas dihapus).
+        ratio = round(a.keep_below, 4)
+        h_ratio = round(1.0 - ratio, 4)
+        fc = (
+            f"[0:v]format=yuva444p10le[rvm];"
+            f"[1:v]format=yuva444p10le,crop=iw:round(ih*{h_ratio}):0:round(ih*{ratio})[bot];"
+            f"[rvm][bot]overlay=0:round(H*{ratio}):shortest=1:format=auto[out]"
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-framerate", fps, "-i", os.path.join(tmp_dir, "%04d.png"),
+             "-i", a.input,
+             "-filter_complex", fc, "-map", "[out]",
+             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", a.output],
+            check=True)
+    else:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-framerate", fps,
+             "-i", os.path.join(tmp_dir, "%04d.png"),
+             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", a.output],
+            check=True)
     shutil.rmtree(tmp_dir, ignore_errors=True)
     print("OK ->", a.output)
 

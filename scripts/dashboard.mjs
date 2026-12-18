@@ -33,6 +33,7 @@ const VALID_LANGS = new Set(["id", "en", "auto"]);
 const VALID_MODELS = new Set(["resnet50", "mobilenetv3"]);
 const VALID_WHISPERS = new Set(["turbo", "small", "base"]);
 const VALID_MODES = new Set(["full", "transcribe", "matte"]);
+const VALID_BG_MODES = new Set(["remove-all", "keep-lower", "keep-original", "waist-up"]);
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
 
@@ -270,7 +271,7 @@ function streamFile(req, res, filePath, contentType) {
   });
 }
 
-function startPrepJob({ slug, mode, language, model, whisperModel }) {
+function startPrepJob({ slug, mode, language, model, whisperModel, bgMode, keepBelow }) {
   if (currentJob && currentJob.status === "running") {
     throw new Error("Masih ada proses lain yang berjalan. Tunggu selesai atau klik Stop.");
   }
@@ -278,6 +279,9 @@ function startPrepJob({ slug, mode, language, model, whisperModel }) {
   const safeLang = VALID_LANGS.has(language) ? language : "id";
   const safeModel = VALID_MODELS.has(model) ? model : "resnet50";
   const safeWhisper = VALID_WHISPERS.has(whisperModel) ? whisperModel : "turbo";
+  const safeBgMode = VALID_BG_MODES.has(bgMode) ? bgMode : "";
+  const kbNum = Number(keepBelow);
+  const safeKeepBelow = Number.isFinite(kbNum) && kbNum > 5 && kbNum < 98 ? String(kbNum) : "";
   const isWin = process.platform === "win32";
   const relDir = path.join("bahan", slug);
   let cmd, args;
@@ -298,6 +302,8 @@ function startPrepJob({ slug, mode, language, model, whisperModel }) {
       "-WhisperModel",
       safeWhisper,
     ];
+    if (safeBgMode) args.push("-BgMode", safeBgMode);
+    if (safeBgMode === "keep-lower" && safeKeepBelow) args.push("-KeepBelow", safeKeepBelow);
     if (safeMode === "transcribe") args.push("-SkipMatte");
     if (safeMode === "matte") args.push("-SkipTranscribe");
   } else {
@@ -312,6 +318,8 @@ function startPrepJob({ slug, mode, language, model, whisperModel }) {
       "--whisper",
       safeWhisper,
     ];
+    if (safeBgMode) args.push("--bg-mode", safeBgMode);
+    if (safeBgMode === "keep-lower" && safeKeepBelow) args.push("--keep-below", safeKeepBelow);
     if (safeMode === "transcribe") args.push("--skip-matte");
     if (safeMode === "matte") args.push("--skip-transcribe");
   }
@@ -632,6 +640,42 @@ const HTML = /* html */ `<!DOCTYPE html>
     white-space: nowrap;
     font-size: 11.5px;
   }
+  .pref-box {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pref-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 0.55fr 1.25fr auto;
+    gap: 10px;
+    align-items: end;
+  }
+  .pref-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .pref-field select, .pref-field input {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    font-size: 13px;
+    color: var(--ink);
+  }
+  @media (max-width: 900px) {
+    .pref-grid { grid-template-columns: 1fr; }
+  }
   textarea {
     width: 100%;
     min-height: 210px;
@@ -946,6 +990,7 @@ function renderMain() {
   const jobLog = state.job && state.job.slug === proj.slug ? state.job.log : "";
   const promptText = \`Buatkan video dari bahan/\${proj.slug} pakai /studio-reel\`;
   const matteImgUrl = proj.status.hasMatteCheck ? \`/api/projects/\${proj.slug}/matte-check?t=\${Date.now()}\` : "";
+  const parsedPref = parseBriefPrefs(state.briefText);
 
   main.innerHTML = \`
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
@@ -962,6 +1007,34 @@ function renderMain() {
         <span class="muted">Drag & drop file ke kotak di bawah</span>
       </div>
       <div class="drop-grid">\${dropzonesHtml}</div>
+
+      <div class="pref-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <strong style="font-size:13px;">Preferensi Latar Belakang &amp; Catatan Tambahan</strong>
+          <span class="muted" style="font-size:12px;">Atur agar kursi/sofa tidak ikut terhapus atau pertahankan latar asli</span>
+        </div>
+        <div class="pref-grid">
+          <label class="pref-field">
+            Mode Latar Belakang
+            <select id="prefBgMode" onchange="onBgModeChange()">
+              <option value="remove-all" \${parsedPref.bgMode === 'remove-all' ? 'selected' : ''}>Hapus latar penuh (default — berdiri / setengah badan)</option>
+              <option value="keep-lower" \${parsedPref.bgMode === 'keep-lower' ? 'selected' : ''}>Pertahankan kursi/sofa bawah, hapus tembok atas saja</option>
+              <option value="keep-original" \${parsedPref.bgMode === 'keep-original' ? 'selected' : ''}>Jangan hapus latar (ruangan &amp; kursi asli utuh)</option>
+              <option value="waist-up" \${parsedPref.bgMode === 'waist-up' ? 'selected' : ''}>Hapus latar penuh + crop setengah badan (waist-up)</option>
+            </select>
+          </label>
+          <label class="pref-field" id="prefKeepBelowWrap" style="\${parsedPref.bgMode === 'keep-lower' ? '' : 'opacity:0.45;'}">
+            Batas Kursi (%)
+            <input id="prefKeepBelow" type="number" min="20" max="90" value="\${parsedPref.keepBelow}" \${parsedPref.bgMode === 'keep-lower' ? '' : 'disabled'} title="Persentase dari atas frame; di bawah angka ini dipertahankan utuh" />
+          </label>
+          <label class="pref-field">
+            Preferensi Tambahan (opsional)
+            <input id="prefExtraNote" type="text" value="\${escHtml(parsedPref.extraNote)}" placeholder="Mis. jangan hapus sofanya, teks besar di belakang kepala" />
+          </label>
+          <button type="button" class="accent" onclick="applyPrefsToBrief('\${proj.slug}')">Terapkan</button>
+        </div>
+      </div>
+
       <div class="card-head" style="margin-bottom:8px;">
         <strong style="font-size:13.5px;">brief.md</strong>
         <button class="accent" onclick="saveBrief('\${proj.slug}')">Simpan Brief</button>
@@ -1166,6 +1239,61 @@ window.deleteRefLink = async (slug, url) => {
   }
 };
 
+function parseBriefPrefs(text) {
+  const s = String(text || "");
+  const mBg = s.match(/Mode Latar Belakang:\\*\\*\\s*\`?([a-z-]+)\`?/i);
+  const mKb = s.match(/Batas Pertahankan Bawah \\(%\\):\\*\\*\\s*\`?([0-9.]+)\`?/i);
+  const mNote = s.match(/Preferensi Tambahan:\\*\\*\\s*(.*)/i);
+  const bgMode = mBg && ["remove-all", "keep-lower", "keep-original", "waist-up"].includes(mBg[1].toLowerCase())
+    ? mBg[1].toLowerCase()
+    : "remove-all";
+  const kbVal = mKb ? Math.round(Number(mKb[1])) : 62;
+  const keepBelow = Number.isFinite(kbVal) && kbVal >= 20 && kbVal <= 90 ? kbVal : 62;
+  const extraNote = mNote ? mNote[1].trim() : "";
+  return { bgMode, keepBelow, extraNote };
+}
+
+window.onBgModeChange = () => {
+  const mode = document.getElementById("prefBgMode").value;
+  const wrap = document.getElementById("prefKeepBelowWrap");
+  const inp = document.getElementById("prefKeepBelow");
+  const isLower = mode === "keep-lower";
+  inp.disabled = !isLower;
+  wrap.style.opacity = isLower ? "1" : "0.45";
+};
+
+window.applyPrefsToBrief = async (slug) => {
+  const bgMode = document.getElementById("prefBgMode").value;
+  const keepBelow = document.getElementById("prefKeepBelow").value || "62";
+  const extraNote = document.getElementById("prefExtraNote").value.trim();
+  const ed = document.getElementById("briefEditor");
+  let txt = ed.value || "# Brief Video\\n";
+
+  const bgLine = "- **Mode Latar Belakang:** \`" + bgMode + "\`";
+  const kbLine = "- **Batas Pertahankan Bawah (%):** \`" + keepBelow + "\`";
+  const noteLine = "- **Preferensi Tambahan:** " + (extraNote || "-");
+
+  if (/^- \\*\\*Mode Latar Belakang:\\*\\*.*$/m.test(txt)) {
+    txt = txt.replace(/^- \\*\\*Mode Latar Belakang:\\*\\*.*$/m, bgLine);
+  } else {
+    txt = txt.trimEnd() + "\\n\\n## Preferensi Latar Belakang\\n" + bgLine + "\\n";
+  }
+  if (/^- \\*\\*Batas Pertahankan Bawah \\(%\\):\\*\\*.*$/m.test(txt)) {
+    txt = txt.replace(/^- \\*\\*Batas Pertahankan Bawah \\(%\\):\\*\\*.*$/m, kbLine);
+  } else {
+    txt = txt.replace(bgLine, bgLine + "\\n" + kbLine);
+  }
+  if (/^- \\*\\*Preferensi Tambahan:\\*\\*.*$/m.test(txt)) {
+    txt = txt.replace(/^- \\*\\*Preferensi Tambahan:\\*\\*.*$/m, noteLine);
+  } else {
+    txt = txt.trimEnd() + "\\n" + noteLine + "\\n";
+  }
+
+  ed.value = txt;
+  await saveBrief(slug);
+  toast("Preferensi latar diterapkan & disimpan ke brief.md");
+};
+
 window.saveBrief = async (slug) => {
   const content = document.getElementById("briefEditor").value;
   await api(\`/api/projects/\${slug}/brief\`, {
@@ -1193,10 +1321,12 @@ window.runPrep = async (slug, mode) => {
     const language = document.getElementById("optLang").value;
     const model = document.getElementById("optModel").value;
     const whisperModel = document.getElementById("optWhisper").value;
+    const bgMode = document.getElementById("prefBgMode")?.value || "remove-all";
+    const keepBelow = document.getElementById("prefKeepBelow")?.value || "62";
     const res = await api(\`/api/projects/\${slug}/prep\`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, language, model, whisperModel }),
+      body: JSON.stringify({ mode, language, model, whisperModel, bgMode, keepBelow }),
     });
     state.job = res.job;
     renderMain();
@@ -1394,6 +1524,8 @@ const server = http.createServer(async (req, res) => {
           language: body.language || "id",
           model: body.model || "resnet50",
           whisperModel: body.whisperModel || "turbo",
+          bgMode: body.bgMode || "",
+          keepBelow: body.keepBelow || "",
         });
         return sendJson(res, 200, { job });
       }

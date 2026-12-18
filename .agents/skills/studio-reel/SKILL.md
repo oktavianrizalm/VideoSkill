@@ -73,7 +73,11 @@ Run every command from the repo root unless it says otherwise.
 
 Jika user meminta misalnya `"Buatkan video dari bahan/<nama-project> pakai /studio-reel"`:
 1. **Baca paket bahan** di `bahan/<nama-project>/`:
-   - `brief.md`: baca rasio (`9:16` / `16:9`), warna brand/latar, link referensi Instagram, teks wajib, dan CTA penutup.
+   - `brief.md`: baca rasio (`9:16` / `16:9`), **Mode Latar Belakang** (`remove-all` / `keep-lower` / `keep-original` / `waist-up`), warna brand/latar, link referensi Instagram, teks wajib, CTA penutup, dan preferensi tambahan user.
+     - `remove-all` (default): latar studio polos `#F5F5F2` + `person.webm`.
+     - `keep-lower`: `person.webm` sudah berisi orang + sofa/kursi bagian bawah utuh dengan tembok atas transparan; tempatkan teks besar di area atas (belakang kepala).
+     - `keep-original`: pertahankan latar & kursi asli dari footage (`person.mp4`/footage asli sebagai layer latar); jangan hapus ruangan/kursinya.
+     - `waist-up`: crop/zoom `person.webm` ke setengah badan ke atas (pinggang/dada ke atas) agar posisi duduk tidak terlihat melayang.
    - `video/`: footage utama orang bicara.
    - `foto/`: foto pendukung / logo / B-roll (salin ke `projects/<slug>/assets/photos/` jika belum ada).
    - `musik/`: lagu latar proyek (prioritaskan ini dibanding `music/` global).

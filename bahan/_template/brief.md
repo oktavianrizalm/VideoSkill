@@ -12,7 +12,9 @@ Isi bagian di bawah ini seperlunya sebelum meminta AI mengedit video.
   - Default gaya bawaan: aslaniedits (latar studio bersih, kinetic typography, highlight chip, big word di belakang kepala)
 - **Catatan Gaya / Mood:** (contoh: cepat & energik / profesional & tenang / warna cerah)
 
-## 3. Identitas Brand & Warna
+## 3. Identitas Brand, Latar Belakang, & Warna
+- **Mode Latar Belakang:** `remove-all` <!-- pilihan: remove-all (hapus penuh) | keep-lower (pertahankan kursi/sofa bawah, hapus tembok atas) | keep-original (biarkan latar asli utuh) | waist-up (hapus latar + crop setengah badan) -->
+- **Batas Pertahankan Bawah (%):** `62` <!-- dipakai jika Mode Latar Belakang = keep-lower (mis. 62 = 0-62% atas dihapus, 62-100% bawah/sofa dipertahankan) -->
 - **Warna Utama (Accent / Highlight):** `#B8FF3B` (lime default — ganti sesuai warna brand)
 - **Warna Latar Studio:** `#F5F5F2` (putih tulang studio — bisa diganti `#FFFFFF` atau gelap `#111111`)
 - **Logo / Foto Pendukung:** (taruh di folder `foto/`, jelaskan kapan/di bagian mana ingin muncul)

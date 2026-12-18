@@ -991,6 +991,8 @@ function renderMain() {
   const promptText = \`Buatkan video dari bahan/\${proj.slug} pakai /studio-reel\`;
   const matteImgUrl = proj.status.hasMatteCheck ? \`/api/projects/\${proj.slug}/matte-check?t=\${Date.now()}\` : "";
   const parsedPref = parseBriefPrefs(state.briefText);
+  const needsAlpha = parsedPref.bgMode !== "keep-original";
+  const isStep2Ready = !isRunning && proj.status.hasTranscript && (!needsAlpha || proj.status.hasAlpha);
 
   main.innerHTML = \`
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
@@ -1099,10 +1101,11 @@ function renderMain() {
         <h3 class="step-tag"><span class="step-num">3</span> Kirim ke AI Agent (Antigravity / Claude Code)</h3>
         <span class="muted">Cukup tempel 1 baris ini di chat</span>
       </div>
-      <div class="prompt-box">
+      <div class="prompt-box" style="\${isStep2Ready ? '' : 'opacity:0.55;'}">
         <span id="promptText">\${promptText}</span>
-        <button class="accent" onclick="copyPrompt()">Salin Prompt untuk AI</button>
+        <button class="accent" \${isStep2Ready ? '' : 'disabled'} onclick="copyPrompt()">Salin Prompt untuk AI</button>
       </div>
+      \${!isStep2Ready ? \`<div class="muted" style="margin-top:8px;color:var(--warn);">\${isRunning ? 'Menunggu proses di Langkah 2 selesai...' : 'Selesaikan proses di Langkah 2 (Transkrip &amp; Hapus BG) dulu sebelum menyalin prompt.'}</div>\` : ''}
     </section>
 
     \${outputCard}
